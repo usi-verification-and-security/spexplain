@@ -9,6 +9,7 @@
 
 #include <spexplain/common/Macro.h>
 #include <spexplain/common/Rational.h>
+#include <spexplain/common/Utils.h>
 #include <spexplain/framework/explanation/ConjunctExplanation.h>
 #include <spexplain/framework/explanation/opensmt/FormulaExplanation.h>
 
@@ -24,7 +25,10 @@ using namespace opensmt;
 
 // The data, the input domains and the bounds are decimals (the network parameters are the exact values of the floats,
 // cf. spexplain::Network::Float)
+using spexplain::AffineLayer;
 using spexplain::decimalFloatToRational;
+using spexplain::Overloaded;
+using spexplain::ReLULayer;
 
 class OpenSMTVerifier::OpenSMTImpl {
 public:
@@ -359,26 +363,58 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
     }
     addTerm(logic->mkAnd(bounds));
 
-    auto makeInputF = [this](std::vector<PTRef> const & previousLayerRefs, auto const & weights, PTRef biasTerm) {
+    auto makeInputF = [this](std::vector<PTRef> const & previousLayerRefs, AffineLayer::Row const & row,
+                             PTRef biasTerm) {
         std::vector<PTRef> addends;
-        addends.reserve(weights.size() + 1);
+        addends.reserve(row.size() + 1);
         addends.push_back(biasTerm);
 
-        assert(previousLayerRefs.size() == weights.size());
-        for (int j = 0; j < weights.size(); ++j) {
-            PTRef weightTerm = logic->mkRealConst(spexplain::floatToRational(weights[j]));
-            PTRef addend = logic->mkTimes(weightTerm, previousLayerRefs[j]);
+        for (std::size_t j = 0; j < row.size(); ++j) {
+            PTRef weightTerm = logic->mkRealConst(spexplain::floatToRational(row.weights[j]));
+            std::size_t const idx = row.inputIndex(j);
+            assert(idx < previousLayerRefs.size());
+            PTRef addend = logic->mkTimes(weightTerm, previousLayerRefs[idx]);
             addends.push_back(addend);
         }
 
         return logic->mkPlus(addends);
     };
 
+    // The values of the previous layer as neuron variables and/or terms, starting with the input variables
+    std::vector<PTRef> previousLayerVars = inputVars;
+    std::vector<PTRef> previousLayerTerms = inputVars;
+    // An affine layer is applied only by the next layer, node by node (the order of the created terms is then the same
+    // as if the affine layer were part of the next one)
+    AffineLayer const * pendingAffineLayerPtr = nullptr;
+    // The inputs of the node of the next layer, as terms over the neuron variables and/or over the terms
+    auto makeNodeInputsF = [&](NodeIndex node, bool overVars, bool overTerms) -> std::pair<PTRef, PTRef> {
+        if (not pendingAffineLayerPtr) {
+            return {overVars ? previousLayerVars.at(node) : PTRef_Undef,
+                    overTerms ? previousLayerTerms.at(node) : PTRef_Undef};
+        }
+
+        auto const & row = pendingAffineLayerPtr->getRow(node);
+        PTRef biasTerm = logic->mkRealConst(spexplain::floatToRational(row.bias));
+        PTRef varsInput = overVars ? makeInputF(previousLayerVars, row, biasTerm) : PTRef_Undef;
+        PTRef termsInput = overTerms ? makeInputF(previousLayerTerms, row, biasTerm) : PTRef_Undef;
+        return {varsInput, termsInput};
+    };
+    auto applyPendingAffineLayerF = [&] {
+        if (not pendingAffineLayerPtr) { return; }
+        std::size_t const layerSize = pendingAffineLayerPtr->outputSize();
+        std::vector<PTRef> currentLayerVars;
+        std::vector<PTRef> currentLayerTerms;
+        for (NodeIndex node = 0u; node < layerSize; ++node) {
+            auto [varsInput, termsInput] = makeNodeInputsF(node, encodeNeuronVars, storeNeuronTerms);
+            currentLayerVars.push_back(varsInput);
+            currentLayerTerms.push_back(termsInput);
+        }
+        previousLayerVars = std::move(currentLayerVars);
+        previousLayerTerms = std::move(currentLayerTerms);
+        pendingAffineLayerPtr = nullptr;
+    };
+
     // Create representation for each neuron in hidden layers, from input to output layers
-    [[maybe_unused]]
-    std::vector<PTRef> previousLayerVars;
-    [[maybe_unused]]
-    std::vector<PTRef> previousLayerTerms;
     std::size_t const nHiddenLayers = network.nHiddenLayers();
     if (encodeNeuronVars) {
         neuronVars.reserve(nHiddenLayers + 1);
@@ -388,9 +424,11 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
         neuronTerms.reserve(nHiddenLayers + 1);
         neuronTerms.emplace_back();
     }
-    for (LayerIndex layer = 1u; layer < nLayers - 1; ++layer) {
-        bool const isFirstHiddenLayer = layer == 1;
-        std::size_t const layerSize = network.getLayerSize(layer);
+    LayerIndex layer = 0u;
+    auto applyReLULayerF = [&](ReLULayer const & reluLayer) {
+        ++layer;
+        std::size_t const layerSize = reluLayer.outputSize();
+        assert(layerSize == network.getLayerSize(layer));
         [[maybe_unused]]
         std::vector<PTRef> currentLayerVars;
         [[maybe_unused]]
@@ -398,20 +436,7 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
         if (encodeNeuronVars) { currentLayerVars.reserve(layerSize); }
         if (storeNeuronTerms) { currentLayerTerms.reserve(layerSize); }
         for (NodeIndex node = 0u; node < layerSize; ++node) {
-            auto const & weights = network.getWeights(layer, node);
-            spexplain::Network::Float bias = network.getBias(layer, node);
-            PTRef biasTerm = logic->mkRealConst(spexplain::floatToRational(bias));
-
-            PTRef neuronVarsInput;
-            PTRef neuronTermsInput;
-            if (isFirstHiddenLayer) {
-                PTRef input = makeInputF(inputVars, weights, biasTerm);
-                neuronVarsInput = encodeNeuronVars ? input : PTRef_Undef;
-                neuronTermsInput = storeNeuronTerms ? input : PTRef_Undef;
-            } else {
-                neuronVarsInput = encodeNeuronVars ? makeInputF(previousLayerVars, weights, biasTerm) : PTRef_Undef;
-                neuronTermsInput = storeNeuronTerms ? makeInputF(previousLayerTerms, weights, biasTerm) : PTRef_Undef;
-            }
+            auto [neuronVarsInput, neuronTermsInput] = makeNodeInputsF(node, encodeNeuronVars, storeNeuronTerms);
 
             PTRef neuronVar = PTRef_Undef;
             if (encodeNeuronVars) {
@@ -431,6 +456,7 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
             assert(logic->getSortRef(neuronTerm) != logic->getSort_bool());
             currentLayerTerms.push_back(neuronTerm);
         }
+        pendingAffineLayerPtr = nullptr;
 
         assert(encodeNeuronVars or currentLayerVars.empty());
         if (encodeNeuronVars) {
@@ -442,23 +468,28 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
             neuronTerms.push_back(currentLayerTerms);
             previousLayerTerms = std::move(currentLayerTerms);
         }
+    };
+    for (auto const & layerPtr : network.getLayers()) {
+        layerPtr->accept(Overloaded{
+            [&](AffineLayer const & affineLayer) {
+                applyPendingAffineLayerF();
+                pendingAffineLayerPtr = &affineLayer;
+            },
+            applyReLULayerF,
+        });
     }
+    assert(layer == nHiddenLayers);
 
     // Create representation of the outputs (without RELU!)
-    auto lastLayerIndex = nLayers - 1;
-    auto lastLayerSize = network.getLayerSize(lastLayerIndex);
+    auto lastLayerSize = network.nOutputs();
     outputVarsOrTerms.clear();
     for (NodeIndex node = 0u; node < lastLayerSize; ++node) {
-        spexplain::Network::Float bias = network.getBias(lastLayerIndex, node);
-        auto const & weights = network.getWeights(lastLayerIndex, node);
-        PTRef biasTerm = logic->mkRealConst(spexplain::floatToRational(bias));
-
         PTRef input = [&] {
             if (encodeNeuronVars) {
-                return makeInputF(previousLayerVars, weights, biasTerm);
+                return makeNodeInputsF(node, true, false).first;
             } else {
                 assert(storeNeuronTerms);
-                return makeInputF(previousLayerTerms, weights, biasTerm);
+                return makeNodeInputsF(node, false, true).second;
             }
         }();
 

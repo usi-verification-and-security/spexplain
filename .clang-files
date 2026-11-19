@@ -1,5 +1,6 @@
 ./src/spexplain/network/Dataset.h
 ./src/spexplain/network/Network.h
+./src/spexplain/network/Layer.h
 
 ./src/spexplain/common/String.h
 ./src/spexplain/common/Interval.h

@@ -1,39 +1,26 @@
 #ifndef SPEXPLAIN_NETWORK_H
 #define SPEXPLAIN_NETWORK_H
 
+#include "Layer.h"
+
 #include <spexplain/common/Core.h>
 #include <spexplain/common/Rational.h>
 
-#include <limits>
+#include <iosfwd>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string_view>
 #include <vector>
 
-#ifndef SPEXPLAIN_NETWORK_FLOAT
-#error "SPEXPLAIN_NETWORK_FLOAT is not defined"
-#endif
-
 namespace spexplain {
+// A feedforward network: a chain of layers; the hidden layers are its ReLU layers
 class Network {
 public:
-    // The floating-point type of the network as executed (set by CMake): of its parameters (weights and biases) and
-    // of the values of its neurons. Overrides spexplain::Float within Network, which is kept for the data (the samples,
-    // the input domain) and for the bounds; the floats are converted to spexplain::Float exactly
-    using Float = SPEXPLAIN_NETWORK_FLOAT;
-    static_assert(std::numeric_limits<Float>::radix == std::numeric_limits<spexplain::Float>::radix);
-    static_assert(std::numeric_limits<Float>::digits <= std::numeric_limits<spexplain::Float>::digits);
-    static_assert(std::numeric_limits<Float>::max_exponent <= std::numeric_limits<spexplain::Float>::max_exponent);
-    static_assert(std::numeric_limits<Float>::min_exponent >= std::numeric_limits<spexplain::Float>::min_exponent);
-
-    struct Classification {
-        using Label = std::size_t;
-
-        Label label;
-    };
-
-    using Classifications = std::vector<Classification>;
+    // The floating-point type of the network as executed (cf. Layer::Float): of its parameters (weights and biases)
+    // and of the values of its neurons. Overrides spexplain::Float within Network, which is kept for the data (the
+    // samples, the input domain) and for the bounds; the floats are converted to spexplain::Float exactly
+    using Float = Layer::Float;
 
     // The values of the data (the samples, the input domain) are Vector<spexplain::Float>, as read; in computations
     // they are either exact rationals, or converted to Float as the inputs of the executed network
@@ -45,6 +32,20 @@ public:
 
         void print(std::ostream &) const;
     };
+
+    // Owned by the network
+    using Layers = std::vector<std::unique_ptr<Layer const>>;
+    // The chain in use: the original layers, or, while rounded, the rounded affine layers in place of theirs (the
+    // layers without parameters are shared with the original network); valid as long as the network
+    using LayerPtrs = std::vector<Layer const *>;
+
+    struct Classification {
+        using Label = std::size_t;
+
+        Label label;
+    };
+
+    using Classifications = std::vector<Classification>;
 
     struct Output {
         Classification classification;
@@ -58,18 +59,25 @@ public:
 
     static std::unique_ptr<Network> fromNNetFile(std::string_view filename);
 
-    std::size_t nInputs() const { return numInputs; }
-    std::size_t nOutputs() const { return numOutputs; }
-    std::size_t nLayers() const { return numLayers; }
-    std::size_t nHiddenLayers() const { return nLayers() - 2; }
+    Network(Vector<spexplain::Float> inputMinimums, Vector<spexplain::Float> inputMaximums, Layers);
+
+    std::size_t nInputs() const { return inputMinimums.size(); }
+    std::size_t nOutputs() const { return layers.back()->outputSize(); }
+    // Including the input and the output layer
+    std::size_t nLayers() const { return nHiddenLayers() + 2; }
+    std::size_t nHiddenLayers() const { return reluLayerIndices.size(); }
 
     std::size_t nClasses() const;
 
+    // The input layer (0), the hidden layers (1, ..., nHiddenLayers()) and the output layer (nLayers() - 1)
     std::size_t getLayerSize(std::size_t layerNum) const;
 
-    Vector<Float> const & getWeights(std::size_t layerNum, std::size_t nodeIndex) const;
+    LayerPtrs const & getLayers() const { return layers; }
 
-    Float getBias(std::size_t layerNum, std::size_t nodeIndex) const;
+    // Affine and ReLU layers alternate, starting and ending with an affine layer, all the rows are dense
+    bool isFullyConnected() const { return not fullyConnectedLayers.empty(); }
+    // Only if isFullyConnected(): the affine layer that computes the inputs of the layer layerNum > 0
+    AffineLayer const & getFullyConnectedLayer(std::size_t layerNum) const;
 
     spexplain::Float getInputLowerBound(std::size_t node) const;
     spexplain::Float getInputUpperBound(std::size_t node) const;
@@ -113,36 +121,24 @@ public:
     Output evaluate(Sample const & sample) const { return evaluate(sample, {}); }
 
 protected:
-    std::vector<Vector<Float>> computeOutputValues(Sample const &, EvalConfig const &) const;
-
     Classification computeClassification(Vector<Float> const &) const;
     Classification computeBinaryClassification(Vector<Float> const &) const;
     Classification computeNonBinaryClassification(Vector<Float> const &) const;
 
 private:
-    using Weights = std::vector<std::vector<Vector<Float>>>;
-    using Biases = std::vector<Vector<Float>>;
-
-    Network(std::size_t numInputs_, std::size_t numOutputs_, std::size_t numLayers_, std::size_t maxLayerSize_,
-            Vector<spexplain::Float> inputMinimums_, Vector<spexplain::Float> inputMaximums_, Weights weights_,
-            Biases biases_)
-        : numInputs{numInputs_},
-          numOutputs{numOutputs_},
-          numLayers{numLayers_},
-          maxLayerSize{maxLayerSize_},
-          inputMinimums{std::move(inputMinimums_)},
-          inputMaximums{std::move(inputMaximums_)},
-          weights{std::move(weights_)},
-          biases{std::move(biases_)} {}
-
-    std::size_t numInputs;
-    std::size_t numOutputs;
-    std::size_t numLayers;
-    std::size_t maxLayerSize;
     Vector<spexplain::Float> inputMinimums;
     Vector<spexplain::Float> inputMaximums;
-    Weights weights;
-    Biases biases;
+    Layers originalLayers;
+    // While rounded: the rounded affine layers
+    Layers roundedLayers{};
+    LayerPtrs layers{};
+    // The positions in layers of the hidden (ReLU) layers
+    std::vector<std::size_t> reluLayerIndices{};
+    // Only if the network is fully connected: its affine layers
+    std::vector<AffineLayer const *> fullyConnectedLayers{};
+
+    // Sets layers from originalLayers and roundedLayers, and reluLayerIndices and fullyConnectedLayers from layers
+    void initLayers();
 
     struct RoundingErrors {
         spexplain::Float output;
@@ -152,9 +148,6 @@ private:
     RoundingErrors computeRoundingErrors() const;
 
     std::optional<std::size_t> roundingPlaces{};
-    // The original parameters while rounded
-    Weights originalWeights{};
-    Biases originalBiases{};
     std::map<std::size_t, RoundingErrors> roundingErrorsCache{};
     // Keyed by the rounding places (none: the original network)
     mutable std::map<std::optional<std::size_t>, std::vector<NeuronInputBounds>> domainNeuronInputBoundsCache{};

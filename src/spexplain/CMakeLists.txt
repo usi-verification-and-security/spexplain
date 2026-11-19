@@ -6,6 +6,7 @@ PRIVATE
     common/Interval.cpp
     common/Print.cpp
     common/Rational.cpp
+    network/Layer.cpp
     network/Network.cpp
     network/Dataset.cpp
     framework/Config.cpp

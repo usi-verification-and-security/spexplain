@@ -19,6 +19,15 @@ void assignNew(std::unique_ptr<Base> & ptr, auto &&... args) {
 
     ptr = std::make_unique<Derived>(FORWARD(args)...);
 }
+
+// An overload set of function objects, e.g. of lambdas
+template<typename... Fs>
+struct Overloaded : Fs... {
+    using Fs::operator()...;
+};
+// Not deduced without it by compilers without the class template argument deduction for aggregates (e.g. Apple Clang)
+template<typename... Fs>
+Overloaded(Fs...) -> Overloaded<Fs...>;
 } // namespace spexplain
 
 #endif // SPEXPLAIN_COMMON_UTILS_H

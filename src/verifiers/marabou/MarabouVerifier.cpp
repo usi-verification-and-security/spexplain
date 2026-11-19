@@ -7,6 +7,7 @@
 #include <chrono>
 #include <numeric>
 #include <optional>
+#include <stdexcept>
 
 namespace xai::verifiers {
 
@@ -220,6 +221,10 @@ void QueryIncrementalWrapper::setHardInputUpperBound(VarIndex var, Float val) {
 }
 
 std::unique_ptr<QueryIncrementalWrapper> QueryIncrementalWrapper::fromNNet(spexplain::Network const & network) {
+    if (not network.isFullyConnected()) {
+        throw std::invalid_argument{"Marabou verifier supports only fully connected networks"};
+    }
+
     auto queryWrapper = std::make_unique<QueryIncrementalWrapper>();
     assert(network.nLayers() >= 2);
     auto & layerSizes = queryWrapper->layerSizes;
@@ -250,14 +255,15 @@ std::unique_ptr<QueryIncrementalWrapper> QueryIncrementalWrapper::fromNNet(spexp
     for (std::size_t layerNum = 1; layerNum < network.nLayers(); ++layerNum) {
         for (std::size_t node = 0; node < network.getLayerSize(layerNum); ++node) {
             Equation eq;
-            auto const & weights = network.getWeights(layerNum, node);
+            auto const & row = network.getFullyConnectedLayer(layerNum).getRow(node);
+            auto const & weights = row.weights;
             assert(weights.size() == network.getLayerSize(layerNum - 1));
             for (std::size_t incomingIndex = 0; incomingIndex < weights.size(); ++incomingIndex) {
                 auto var = queryWrapper->getVarIndex(layerNum - 1, incomingIndex, VariableType::FORWARD);
                 eq.addAddend(weights[incomingIndex], var);
             }
             eq.addAddend(-1.0, queryWrapper->getVarIndex(layerNum, node, VariableType::BACKWARD));
-            eq.setScalar(-network.getBias(layerNum, node));
+            eq.setScalar(-row.bias);
             queryWrapper->addStructuralEquation(std::move(eq));
         }
     }
