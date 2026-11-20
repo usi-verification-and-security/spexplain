@@ -709,11 +709,11 @@ void OpenSMTVerifier::OpenSMTImpl::addClassificationConstraint(NodeIndex node, F
 
     for (size_t i = 0; i < outputVarsOrTerms.size(); ++i) {
         if (i != node) {
-            // Create a constraint: (targetNodeVar - outputVarsOrTerms[i]) > threshold
+            // Create a constraint: (outputVarsOrTerms[i] - targetNodeVar) >= threshold
+            // The other classes must not reach the class (non-strict: regardless of how ties are broken)
             PTRef diff = logic->mkMinus(outputVarsOrTerms[i], targetNodeVar);
             PTRef thresholdConst = logic->mkRealConst(floatToRational(threshold));
-            //!! wrong for ties - it should use Geq
-            PTRef constraint = logic->mkGt(diff, thresholdConst);
+            PTRef constraint = logic->mkGeq(diff, thresholdConst);
             constraints.push_back(constraint);
         }
     }

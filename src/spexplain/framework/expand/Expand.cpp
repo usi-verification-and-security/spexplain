@@ -483,10 +483,11 @@ void Framework::Expand::assertClassification(Network::Classification const & cls
     }
 
     // With single output value, the flip in classification means flipping the value across 0
+    // The other class must not reach the class, i.e. the value must not reach 0 (non-strict also for label 1)
     assert(label == 0 || label == 1);
     if (label == 1) {
-        // >= 0 --> < 0
-        verifierPtr->addStrictUpperBound(outputLayerIndex, 0, zero);
+        // >= 0 --> <= 0
+        verifierPtr->addUpperBound(outputLayerIndex, 0, zero);
     } else {
         // < 0 --> >= 0
         verifierPtr->addLowerBound(outputLayerIndex, 0, zero);
