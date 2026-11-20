@@ -39,6 +39,11 @@ namespace {
 
 } // namespace
 
+std::unique_ptr<Network> Network::fromFile(std::string_view filename) {
+    if (filename.ends_with(".onnx")) { return fromONNXFile(filename); }
+    return fromNNetFile(filename);
+}
+
 /// Load neural network from .nnet file.
 /// \param filename the path to the .nnet file
 /// \return In-memory representation of the network
@@ -133,6 +138,9 @@ Network::Network(Vector<spexplain::Float> inputMinimums_, Vector<spexplain::Floa
         throw std::invalid_argument{"The numbers of the input minimums and maximums differ"};
     }
     if (originalLayers.empty()) { throw std::invalid_argument{"The network has no layers"}; }
+    if (originalLayers.back()->outputSize() == 2) {
+        throw std::invalid_argument{"Networks with two outputs are not supported: a binary classifier has one output"};
+    }
 
     initLayers();
 }
@@ -150,6 +158,7 @@ void Network::initLayers() {
                 ptr = roundedIt++->get();
             },
             [](ReLULayer const &) {},
+            [](MaxPoolLayer const &) {},
         });
         layers.push_back(ptr);
     }
@@ -177,6 +186,7 @@ void Network::initLayers() {
                 fullyConnected = fullyConnected and not affineExpected;
                 reluLayerIndices.push_back(idx);
             },
+            [&](MaxPoolLayer const &) { fullyConnected = false; },
         });
     }
     if (not fullyConnected) { fullyConnectedLayers.clear(); }
@@ -273,6 +283,23 @@ std::vector<Network::NeuronInputBounds> Network::computeHiddenNeuronInputBounds(
                     if (upper < 0) { upper = 0; }
                 }
             },
+            // Monotone
+            [&](MaxPoolLayer const & layer) {
+                NeuronInputBounds nextBounds;
+                for (std::size_t node = 0; node < layer.outputSize(); ++node) {
+                    auto const & window = layer.getWindow(node);
+                    assert(not window.empty());
+                    Rational lower = bounds.lowers[window.front()];
+                    Rational upper = bounds.uppers[window.front()];
+                    for (std::size_t inIdx : window) {
+                        if (bounds.lowers[inIdx] > lower) { lower = bounds.lowers[inIdx]; }
+                        if (bounds.uppers[inIdx] > upper) { upper = bounds.uppers[inIdx]; }
+                    }
+                    nextBounds.lowers.push_back(std::move(lower));
+                    nextBounds.uppers.push_back(std::move(upper));
+                }
+                bounds = std::move(nextBounds);
+            },
         });
     }
 
@@ -331,6 +358,7 @@ void Network::setRounding(std::optional<std::size_t> places) {
                 roundedLayers.push_back(std::make_unique<AffineLayer>(layer.inputSize(), std::move(rows)));
             },
             [](ReLULayer const &) {},
+            [](MaxPoolLayer const &) {},
         });
     }
     initLayers();
@@ -358,6 +386,7 @@ std::size_t Network::getExactRoundingPlaces() const {
                 }
             },
             [](ReLULayer const &) {},
+            [](MaxPoolLayer const &) {},
         });
     }
     return places;
@@ -434,6 +463,28 @@ Network::RoundingErrors Network::computeRoundingErrors() const {
                 for (auto & upper : upperBounds) {
                     if (upper < 0) { upper = 0; }
                 }
+            },
+            // The maximum is monotone, and its error is at most the maximum error of the window
+            [&](MaxPoolLayer const & layer) {
+                Vector<spexplain::Float> currentLowerBounds, currentUpperBounds, currentErrors;
+                for (std::size_t node = 0; node < layer.outputSize(); ++node) {
+                    auto const & window = layer.getWindow(node);
+                    assert(not window.empty());
+                    spexplain::Float lower = lowerBounds[window.front()];
+                    spexplain::Float upper = upperBounds[window.front()];
+                    spexplain::Float error = errors[window.front()];
+                    for (std::size_t inIdx : window) {
+                        lower = std::max(lower, lowerBounds[inIdx]);
+                        upper = std::max(upper, upperBounds[inIdx]);
+                        error = std::max(error, errors[inIdx]);
+                    }
+                    currentLowerBounds.push_back(lower);
+                    currentUpperBounds.push_back(upper);
+                    currentErrors.push_back(error);
+                }
+                lowerBounds = std::move(currentLowerBounds);
+                upperBounds = std::move(currentUpperBounds);
+                errors = std::move(currentErrors);
             },
         });
     }

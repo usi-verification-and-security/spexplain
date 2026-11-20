@@ -18,6 +18,7 @@
 namespace spexplain {
 class AffineLayer;
 class ReLULayer;
+class MaxPoolLayer;
 
 // Dispatches on the class of a layer: every visitor handles every layer class
 class LayerVisitor {
@@ -26,6 +27,7 @@ public:
 
     virtual void visit(AffineLayer const &) = 0;
     virtual void visit(ReLULayer const &) = 0;
+    virtual void visit(MaxPoolLayer const &) = 0;
 };
 
 // A visitor from a function object callable with every layer class, e.g. Overloaded lambdas
@@ -36,6 +38,7 @@ public:
 
     void visit(AffineLayer const & layer) override { f(layer); }
     void visit(ReLULayer const & layer) override { f(layer); }
+    void visit(MaxPoolLayer const & layer) override { f(layer); }
 
 private:
     F f;
@@ -51,7 +54,6 @@ public:
     static_assert(std::numeric_limits<Float>::digits <= std::numeric_limits<spexplain::Float>::digits);
     static_assert(std::numeric_limits<Float>::max_exponent <= std::numeric_limits<spexplain::Float>::max_exponent);
     static_assert(std::numeric_limits<Float>::min_exponent >= std::numeric_limits<spexplain::Float>::min_exponent);
-
 
     virtual ~Layer() = default;
 
@@ -80,12 +82,13 @@ private:
 class AffineLayer : public Layer {
 public:
     struct Row {
-        // The indices of the input nodes; if empty, the row is dense (all the input nodes in their order)
+        // The indices of the input nodes; if empty (and there are weights), the row is dense (all the input nodes in
+        // their order)
         std::vector<std::size_t> indices{};
         Vector<Float> weights;
         Float bias;
 
-        bool isDense() const { return indices.empty(); }
+        bool isDense() const { return indices.empty() and not weights.empty(); }
         std::size_t size() const { return weights.size(); }
         std::size_t inputIndex(std::size_t i) const {
             assert(i < size());
@@ -118,6 +121,27 @@ public:
     Vector<Float> evaluate(Vector<Float> const & input) const override;
 
     void accept(LayerVisitor & visitor) const override { visitor.visit(*this); }
+};
+
+// Each output node is the maximum of a window of the input nodes
+class MaxPoolLayer : public Layer {
+public:
+    // The indices of the input nodes
+    using Window = std::vector<std::size_t>;
+
+    MaxPoolLayer(std::size_t inputSize, std::vector<Window>);
+
+    Window const & getWindow(std::size_t node) const {
+        assert(node < windows.size());
+        return windows[node];
+    }
+
+    Vector<Float> evaluate(Vector<Float> const & input) const override;
+
+    void accept(LayerVisitor & visitor) const override { visitor.visit(*this); }
+
+private:
+    std::vector<Window> windows;
 };
 } // namespace spexplain
 

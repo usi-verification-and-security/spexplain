@@ -41,6 +41,31 @@ Vector<AffineLayer::Float> AffineLayer::evaluate(Vector<Float> const & input) co
     return output;
 }
 
+MaxPoolLayer::MaxPoolLayer(std::size_t inputSize, std::vector<Window> windows_)
+    : Layer{inputSize, windows_.size()},
+      windows{std::move(windows_)} {
+    for (Window const & window : windows) {
+        if (window.empty()) { throw std::invalid_argument{"Empty window of a max-pool layer"}; }
+        if (std::ranges::any_of(window, [&](std::size_t idx) { return idx >= inputSize; })) {
+            throw std::invalid_argument{"Window of a max-pool layer refers to a node outside its input"};
+        }
+    }
+}
+
+Vector<MaxPoolLayer::Float> MaxPoolLayer::evaluate(Vector<Float> const & input) const {
+    assert(input.size() == inputSize());
+    Vector<Float> output;
+    output.reserve(outputSize());
+    for (Window const & window : windows) {
+        Float max = input[window.front()];
+        for (std::size_t idx : window) {
+            max = std::max(max, input[idx]);
+        }
+        output.push_back(max);
+    }
+    return output;
+}
+
 Vector<ReLULayer::Float> ReLULayer::evaluate(Vector<Float> const & input) const {
     assert(input.size() == inputSize());
     Vector<Float> output(input.size());

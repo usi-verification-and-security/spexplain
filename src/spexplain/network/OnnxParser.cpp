@@ -1,2512 +1,972 @@
-//
-// Created by labbaf on 26.12.2025.
-//
-
 #include "OnnxParser.h"
-#include "Network2.h"
-#include "FCLayer.h"
-#include "ReLULayer.h"
-#include "SigmoidLayer.h"
-#include "CNNLayer.h"
-#include "TransposeLayer.h"
-#include "FlattenLayer.h"
-#include "ReshapeLayer.h"
-#include "MaxPoolLayer.h"
-#include "AvgPoolLayer.h"
-#include "AddLayer.h"
-#include <spexplain/common/MStringf.h>
 
-// #include "FloatUtils.h"
-// #include "InputParserError.h"
-// #include "ReluConstraint.h"
-// #include "TensorUtils.h"
-#include <onnx-1.15.0/onnx.pb.h>
+#ifdef MARABOU
+// Marabou links its own protobuf and the ONNX protocol code generated with it, which must be reused: two versions
+// cannot be linked together
+#include <onnx.proto3.pb.h>
+#else
+#include <onnx.pb.h>
+#endif
 
+#include <algorithm>
+#include <bit>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <fstream>
-#include <iostream>
-#include <math.h>
+#include <functional>
+#include <map>
+#include <numeric>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace spexplain {
+using namespace std::string_literals;
 
-static NetworkLayer::Shape toLayerShape( TensorShape const &ts, bool stripBatch );
-
-/******************
- * Public methods *
- ******************/
-
-/**
- * @brief Generates the variables for a query over only a subset of the network.
- *
- * @param path The path to the ONNX neural network file.
- * @param initialNodeNames The set of initial nodes. Note these don't have to be an actual input to
- * the network, they can be intermediate nodes. If empty, then defaults to the network's input
- * nodes.
- * @param terminalNodeNames The set of terminal nodes. Note that these doesn't have to be outputs of
- * the network, they can be intermediate nodes. If empty, then defaults to the network's output
- * nodes.
- */
-void OnnxParser::parse(
-                        const std::string_view path,
-                        const Set<String> initialNodeNames,
-                        const Set<String> terminalNodeNames )
-{
-    OnnxParser parser = OnnxParser( path, initialNodeNames, terminalNodeNames );
-    parser.processGraph();
+std::unique_ptr<Network> Network::fromONNXFile(std::string_view filename) {
+    return OnnxParser::parse(filename);
 }
 
-std::unique_ptr<Network2> OnnxParser::buildNetwork2( std::string_view path )
-{
-    auto net = std::make_unique<Network2>();
-    OnnxParser parser( path, Set<String>{}, Set<String>{}, net.get() );
-    parser.processGraph();
-    return net;
-}
+namespace {
+    using Shape = std::vector<std::size_t>;
+    using Row = AffineLayer::Row;
+    using Window = MaxPoolLayer::Window;
 
-
-/*************
- * Utilities *
- *************/
-
-void illTypedAttributeError( onnx::NodeProto &node,
-                             const onnx::AttributeProto &attr,
-                             onnx::AttributeProto_AttributeType expectedType )
-{
-    String errorMessage = Stringf(
-        "Expected attribute %s on Onnx node of type %s to be of type %d but is actually of type %d",
-        attr.name().c_str(),
-        node.op_type().c_str(),
-        expectedType,
-        attr.type() );
-    throw std::logic_error( errorMessage.ascii() );
-}
-
-void missingAttributeError( onnx::NodeProto &node, String attributeName )
-{
-    String errorMessage = Stringf( "Onnx node of type %s is missing the expected attribute %s",
-                                   node.op_type().c_str(),
-                                   attributeName.ascii() );
-    throw std::logic_error( errorMessage.ascii() );
-}
-
-void unimplementedOperationError( onnx::NodeProto &node )
-{
-    String errorMessage = Stringf( "Onnx '%s' operation not yet implemented for command line "
-                                   "support. Should be relatively easy to add.",
-                                   node.op_type().c_str() );
-    throw std::logic_error(errorMessage.ascii() );
-}
-
-void unimplementedAttributeError( onnx::NodeProto &node, String attributeName )
-{
-    String errorMessage =
-        Stringf( "Onnx '%s' operation with non-default value for attribute '%s' not yet supported.",
-                 node.op_type().c_str(),
-                 attributeName.ascii() );
-    throw std::logic_error( errorMessage.ascii() );
-}
-
-void unimplementedConstantTypeError( onnx::TensorProto_DataType type )
-{
-    String errorMessage = Stringf( "Support for Onnx constants of type '%s' not yet implemented.",
-                                   TensorProto_DataType_Name( type ).c_str() );
-    throw std::logic_error(  errorMessage.ascii() );
-}
-
-void unsupportedError( onnx::NodeProto &node )
-{
-    String errorMessage =
-        Stringf( "Onnx operation %s not currently supported by Marabou", node.op_type().c_str() );
-    throw std::logic_error( errorMessage.ascii() );
-}
-
-void unsupportedCastError( onnx::TensorProto_DataType from, onnx::TensorProto_DataType to )
-{
-    String errorMessage =
-        Stringf( "The ONNX parser does not currently support casting from '%s' to '%s'",
-                 TensorProto_DataType_Name( from ).c_str(),
-                 TensorProto_DataType_Name( to ).c_str() );
-    throw std::logic_error( errorMessage.ascii() );
-}
-
-void unexpectedNegativeValue( int value, String location )
-{
-    String errorMessage =
-        Stringf( "Found unexpected negative value '%d' for '%s'", value, location.ascii() );
-    throw std::logic_error( errorMessage.ascii() );
-}
-
-void missingNodeError( String &missingNodeName )
-{
-    String errorMessage = Stringf( "Internal invariant violated: missing node '%s' not found",
-                                   missingNodeName.ascii() );
-    throw std::logic_error( errorMessage.ascii() );
-}
-
-void unexpectedNumberOfInputs( onnx::NodeProto &node,
-                               unsigned int actualNumberOfInputs,
-                               unsigned int lowerBound,
-                               unsigned int upperBound )
-{
-    String errorMessage;
-    if ( lowerBound == upperBound )
-    {
-        errorMessage = Stringf( "%s node expected to have exactly %d inputs, but found %d",
-                                node.op_type().c_str(),
-                                lowerBound,
-                                actualNumberOfInputs );
+    std::size_t sizeOf(Shape const & shape) {
+        return std::accumulate(shape.begin(), shape.end(), std::size_t{1}, std::multiplies<>{});
     }
-    else
-    {
-        errorMessage = Stringf( "%s node expected to have between %d and %d inputs, but found %d",
-                                node.op_type().c_str(),
-                                lowerBound,
-                                upperBound,
-                                actualNumberOfInputs );
-    }
-    throw std::logic_error( errorMessage.ascii() );
-}
 
-void checkTensorDataSourceIsInternal( const onnx::TensorProto &tensor )
-{
-    if ( tensor.data_location() == onnx::TensorProto_DataLocation_EXTERNAL )
-    {
-        String errorMessage =
-            Stringf( "External data locations not yet implemented for command line Onnx support" );
-        throw std::logic_error(  errorMessage.ascii() );
-    }
-}
-
-void checkTensorDataType( const onnx::TensorProto &tensor, int32_t expectedDataType )
-{
-    int32_t actualDataType = tensor.data_type();
-    if ( actualDataType != expectedDataType )
-    {
-        std::string actualName = onnx::TensorProto_DataType_Name( actualDataType );
-        std::string expectedName = onnx::TensorProto_DataType_Name( actualDataType );
-        String errorMessage =
-            Stringf( "Expected tensor '%s' to be of type %s but actually of type %s",
-                     expectedName.c_str(),
-                     actualName.c_str() );
-        throw std::logic_error( errorMessage.ascii() );
-    }
-}
-
-TensorShape shapeOfInput( onnx::ValueInfoProto &input )
-{
-    TensorShape result;
-    for ( auto dim : input.type().tensor_type().shape().dim() )
-    {
-        int size = dim.dim_value();
-        if ( size < 0 )
-        {
-            String errorMessage =
-                Stringf( "Found input tensor in ONNX file with invalid size '%d'", size );
-            throw std::logic_error( errorMessage.ascii() );
+    std::string toString(Shape const & shape) {
+        std::string str = "[";
+        for (std::size_t i = 0; i < shape.size(); ++i) {
+            if (i > 0) { str += ","; }
+            str += std::to_string(shape[i]);
         }
-        else if ( size == 0 )
-        {
-            // A size of `0` represents an unknown size. The most likely case is
-            // that this is the batch size which is unspecified in most models.
-            // Under this assumption the correct thing to do is to pretend the
-            // batch size is 1 as verification properties refer to single values
-            // rather than batches.
-            result.append( 1 );
+        return str + "]";
+    }
+
+    // The strides of the dimensions of a row-major tensor
+    std::vector<std::size_t> stridesOf(Shape const & shape) {
+        std::vector<std::size_t> strides(shape.size(), 1);
+        for (std::size_t i = shape.size(); i-- > 1;) {
+            strides[i - 1] = strides[i] * shape[i];
         }
-        else
-        {
-            result.append( size );
+        return strides;
+    }
+
+    // A floating-point number of the model as the float of the executed network (cf. Network::Float); the tensors
+    // keep it in Float, which represents it exactly. The parameters folded from several operators (e.g.
+    // BatchNormalization) are computed in Float and converted to Network::Float in the layers: approximations, which
+    // may differ from the execution by the framework, e.g. the weights 1/k of AveragePool and 1/c of Div (exact only
+    // for powers of two), alpha of Gemm applied to the weights, BatchNormalization not computed step by step in Float
+    template<typename T>
+    Network::Float toNetworkFloat(T val) {
+        return static_cast<Network::Float>(val);
+    }
+
+    // A tensor known at load time (weights, biases, shapes, ...)
+    struct Constant {
+        Shape shape;
+        Vector<spexplain::Float> values;
+    };
+
+    class Parser {
+    public:
+        explicit Parser(std::string_view filename);
+
+        std::unique_ptr<Network> parse();
+
+    private:
+        [[noreturn]] void error(std::string const & msg) const;
+        [[noreturn]] void error(onnx::NodeProto const &, std::string const & msg) const;
+
+        onnx::AttributeProto const * findAttribute(onnx::NodeProto const &, std::string const & name,
+                                                   onnx::AttributeProto_AttributeType) const;
+        std::int64_t getInt(onnx::NodeProto const &, std::string const & name, std::int64_t defaultValue) const;
+        Float getFloat(onnx::NodeProto const &, std::string const & name, Float defaultValue) const;
+        std::string getString(onnx::NodeProto const &, std::string const & name, std::string defaultValue) const;
+        std::vector<std::int64_t> getInts(onnx::NodeProto const &, std::string const & name,
+                                          std::vector<std::int64_t> defaultValue) const;
+        std::vector<std::size_t> getSizes(onnx::NodeProto const &, std::string const & name,
+                                          std::vector<std::size_t> defaultValue) const;
+
+        Constant readTensor(onnx::TensorProto const &) const;
+        Shape readInputShape(onnx::ValueInfoProto const &) const;
+
+        Constant const & getConstant(onnx::NodeProto const &, int inputIdx) const;
+        bool hasInput(onnx::NodeProto const & node, int inputIdx) const {
+            return node.input_size() > inputIdx and not node.input(inputIdx).empty();
+        }
+        // The index of the input that is the output of the previous operator
+        int variableInputIdx(onnx::NodeProto const &) const;
+
+        std::size_t normalizeAxis(onnx::NodeProto const &, std::int64_t axis, std::size_t rank) const;
+        Shape reshapedShape(onnx::NodeProto const &, Shape const &, Constant const & templ) const;
+        Shape flattenedShape(onnx::NodeProto const &, Shape const &) const;
+        Shape squeezedShape(onnx::NodeProto const &, Shape const &) const;
+        Shape unsqueezedShape(onnx::NodeProto const &, Shape const &) const;
+        // The permuted shape and the indices of the input of each output
+        std::pair<Shape, std::vector<std::size_t>> transposed(onnx::NodeProto const &, Shape const &) const;
+        // The index of the constant for each output of an elementwise operation with the variable
+        std::vector<std::size_t> broadcastIndices(onnx::NodeProto const &, Shape const & constShape) const;
+        // The windows of a pooling layer (without the padding) and the output shape
+        std::pair<std::vector<Window>, Shape> poolWindows(onnx::NodeProto const &) const;
+
+        void processNode(onnx::NodeProto const &);
+        void processConstantNode(onnx::NodeProto const &);
+        void processVariableNode(onnx::NodeProto const &);
+
+        void gemm(onnx::NodeProto const &);
+        void matMul(onnx::NodeProto const &);
+        void conv(onnx::NodeProto const &);
+        void averagePool(onnx::NodeProto const &);
+        void maxPool(onnx::NodeProto const &);
+        void batchNormalization(onnx::NodeProto const &);
+        void elementwise(onnx::NodeProto const &);
+
+        void addAffineLayer(std::vector<Row>, Shape outputShape);
+
+        std::string filename;
+        onnx::ModelProto model;
+
+        std::map<std::string, Constant> constants{};
+
+        // All the outputs of the operators on the chain
+        std::set<std::string> variables{};
+        // The output of the last operator on the chain
+        std::string current{};
+        Shape currentShape{};
+        bool hasTrailingSigmoid{};
+
+        Network::Layers layers{};
+    };
+
+    Parser::Parser(std::string_view filename_) : filename{filename_} {
+        std::ifstream file{filename, std::ios::binary};
+        if (not file.good()) { throw std::ifstream::failure{"Could not open model file " + filename}; }
+        if (not model.ParseFromIstream(&file)) { error("could not parse the file"); }
+    }
+
+    void Parser::error(std::string const & msg) const {
+        throw std::invalid_argument{"ONNX model " + filename + ": " + msg};
+    }
+
+    void Parser::error(onnx::NodeProto const & node, std::string const & msg) const {
+        error("node '" + node.name() + "' (" + node.op_type() + "): " + msg);
+    }
+
+    onnx::AttributeProto const * Parser::findAttribute(onnx::NodeProto const & node, std::string const & name,
+                                                       onnx::AttributeProto_AttributeType type) const {
+        for (auto const & attr : node.attribute()) {
+            if (attr.name() != name) { continue; }
+            if (attr.type() != type) { error(node, "unexpected type of attribute '" + name + "'"); }
+            return &attr;
+        }
+        return nullptr;
+    }
+
+    std::int64_t Parser::getInt(onnx::NodeProto const & node, std::string const & name,
+                                std::int64_t defaultValue) const {
+        auto const * attr = findAttribute(node, name, onnx::AttributeProto_AttributeType_INT);
+        return attr ? attr->i() : defaultValue;
+    }
+
+    Float Parser::getFloat(onnx::NodeProto const & node, std::string const & name, Float defaultValue) const {
+        auto const * attr = findAttribute(node, name, onnx::AttributeProto_AttributeType_FLOAT);
+        return attr ? toNetworkFloat(attr->f()) : defaultValue;
+    }
+
+    std::string Parser::getString(onnx::NodeProto const & node, std::string const & name,
+                                  std::string defaultValue) const {
+        auto const * attr = findAttribute(node, name, onnx::AttributeProto_AttributeType_STRING);
+        return attr ? attr->s() : defaultValue;
+    }
+
+    std::vector<std::int64_t> Parser::getInts(onnx::NodeProto const & node, std::string const & name,
+                                              std::vector<std::int64_t> defaultValue) const {
+        auto const * attr = findAttribute(node, name, onnx::AttributeProto_AttributeType_INTS);
+        if (not attr) { return defaultValue; }
+        return {attr->ints().begin(), attr->ints().end()};
+    }
+
+    std::vector<std::size_t> Parser::getSizes(onnx::NodeProto const & node, std::string const & name,
+                                              std::vector<std::size_t> defaultValue) const {
+        auto const * attr = findAttribute(node, name, onnx::AttributeProto_AttributeType_INTS);
+        if (not attr) { return defaultValue; }
+        std::vector<std::size_t> sizes;
+        for (std::int64_t val : attr->ints()) {
+            if (val < 0) { error(node, "negative value of attribute '" + name + "'"); }
+            sizes.push_back(val);
+        }
+        return sizes;
+    }
+
+    template<typename T, typename TConvert>
+    void readRawData(std::string const & raw, std::size_t size, Vector<spexplain::Float> & values, TConvert convert) {
+        static_assert(std::endian::native == std::endian::little, "ONNX raw data are little-endian");
+        if (raw.size() != size * sizeof(T)) { return; }
+        for (std::size_t i = 0; i < size; ++i) {
+            T val;
+            std::memcpy(&val, raw.data() + i * sizeof(T), sizeof(T));
+            values.push_back(convert(val));
         }
     }
-    return result;
-}
 
-TensorShape shapeOfConstant( const onnx::TensorProto &constant )
-{
-    TensorShape result;
-    for ( auto dim : constant.dims() )
-    {
-        result.append( dim );
-    }
-    return result;
-}
-
-/**
- * @brief Fills in the variables (values 0 and -1) in the new shape template.
- * See https://github.com/onnx/onnx/blob/main/docs/Operators.md#Reshape for a
- * description of the variables.
- *
- * @param oldShape the previous shape of the tensor
- * @param newShapeTemplate the template for the new shape of the tensor, may
- * contain -1 values representing dimensions to be inferred.
- * @param allowZero whether or not zero-valued dimensions are allowed. If they
- * are not then all zeroes are replaced with the corresponding value in the
- * old shape.
- * @return
- */
-TensorShape
-instantiateReshapeTemplate( TensorShape oldShape, Vector<int64_t> newShapeTemplate, bool allowZero )
-{
-    TensorShape newShape;
-    int inferredIndex = -1;
-
-    for ( unsigned int i = 0; i < newShapeTemplate.size(); i++ )
-    {
-        int dimSize = newShapeTemplate[i];
-        if ( dimSize == -1 )
-        {
-            // Then this dimension should be inferred.
-            // Temporarily set the dimSize to be 1 so that we
-            // can use the tensorSize function to compute the
-            // size so far.
-            inferredIndex = i;
-            dimSize = 1;
+    Constant Parser::readTensor(onnx::TensorProto const & tensor) const {
+        if (tensor.data_location() == onnx::TensorProto_DataLocation_EXTERNAL) {
+            error("tensor '" + tensor.name() + "' with external data is not supported");
         }
-        else if ( dimSize == 0 )
-        {
-            if ( !allowZero )
-            {
-                if ( i < oldShape.size() )
-                {
-                    dimSize = oldShape[i];
+
+        Shape shape;
+        for (std::int64_t dim : tensor.dims()) {
+            if (dim < 0) { error("tensor '" + tensor.name() + "' with a negative dimension"); }
+            shape.push_back(dim);
+        }
+        std::size_t const size = sizeOf(shape);
+
+        Vector<spexplain::Float> values;
+        values.reserve(size);
+        std::string const & raw = tensor.raw_data();
+        auto const toFloat = [](auto val) { return static_cast<Float>(val); };
+        switch (tensor.data_type()) {
+            case onnx::TensorProto_DataType_FLOAT:
+                if (raw.empty()) {
+                    for (float val : tensor.float_data()) {
+                        values.push_back(toNetworkFloat(val));
+                    }
+                } else {
+                    readRawData<float>(raw, size, values, toNetworkFloat<float>);
+                }
+                break;
+            case onnx::TensorProto_DataType_DOUBLE:
+                if (raw.empty()) {
+                    for (double val : tensor.double_data()) {
+                        values.push_back(toNetworkFloat(val));
+                    }
+                } else {
+                    readRawData<double>(raw, size, values, toNetworkFloat<double>);
+                }
+                break;
+            case onnx::TensorProto_DataType_INT64:
+                if (raw.empty()) {
+                    for (std::int64_t val : tensor.int64_data()) {
+                        values.push_back(val);
+                    }
+                } else {
+                    readRawData<std::int64_t>(raw, size, values, toFloat);
+                }
+                break;
+            case onnx::TensorProto_DataType_INT32:
+                if (raw.empty()) {
+                    for (std::int32_t val : tensor.int32_data()) {
+                        values.push_back(val);
+                    }
+                } else {
+                    readRawData<std::int32_t>(raw, size, values, toFloat);
+                }
+                break;
+            default:
+                error("tensor '" + tensor.name() + "' of unsupported data type " + std::to_string(tensor.data_type()));
+        }
+        if (values.size() != size) {
+            error("tensor '" + tensor.name() + "' has " + std::to_string(values.size()) + " values instead of " +
+                  std::to_string(size));
+        }
+
+        return {.shape = std::move(shape), .values = std::move(values)};
+    }
+
+    Shape Parser::readInputShape(onnx::ValueInfoProto const & input) const {
+        auto const & type = input.type();
+        if (not type.has_tensor_type() or not type.tensor_type().has_shape()) {
+            error("input '" + input.name() + "' is not a tensor of a known shape");
+        }
+        auto const & tensorType = type.tensor_type();
+        auto const elemType = tensorType.elem_type();
+        if (elemType != onnx::TensorProto_DataType_FLOAT and elemType != onnx::TensorProto_DataType_DOUBLE) {
+            error("input '" + input.name() + "' is not of a floating-point type");
+        }
+
+        Shape shape;
+        for (auto const & dim : tensorType.shape().dim()) {
+            if (dim.has_dim_value()) {
+                if (dim.dim_value() <= 0) { error("input '" + input.name() + "' with a non-positive dimension"); }
+                shape.push_back(dim.dim_value());
+                continue;
+            }
+            // A symbolic dimension is the batch size: one sample at a time
+            if (not shape.empty()) {
+                error("input '" + input.name() + "' with a symbolic dimension other than the first one");
+            }
+            shape.push_back(1);
+        }
+        return shape;
+    }
+
+    Constant const & Parser::getConstant(onnx::NodeProto const & node, int inputIdx) const {
+        if (not hasInput(node, inputIdx)) { error(node, "missing input " + std::to_string(inputIdx + 1)); }
+        auto const & name = node.input(inputIdx);
+        auto const it = constants.find(name);
+        if (it == constants.end()) { error(node, "input '" + name + "' is supported only as a constant"); }
+        return it->second;
+    }
+
+    int Parser::variableInputIdx(onnx::NodeProto const & node) const {
+        for (int i = 0; i < node.input_size(); ++i) {
+            if (node.input(i) == current) { return i; }
+        }
+        assert(false);
+        return -1;
+    }
+
+    std::size_t Parser::normalizeAxis(onnx::NodeProto const & node, std::int64_t axis, std::size_t rank) const {
+        std::int64_t const irank = rank;
+        if (axis < -irank or axis > irank) { error(node, "axis " + std::to_string(axis) + " out of range"); }
+        return axis < 0 ? axis + irank : axis;
+    }
+
+    Shape Parser::reshapedShape(onnx::NodeProto const & node, Shape const & shape, Constant const & templ) const {
+        bool const allowZero = getInt(node, "allowzero", 0) != 0;
+        Shape newShape;
+        std::optional<std::size_t> inferredIdx;
+        for (std::size_t i = 0; i < templ.values.size(); ++i) {
+            auto const dim = static_cast<std::int64_t>(templ.values[i]);
+            if (dim == -1) {
+                if (inferredIdx) { error(node, "more than one inferred dimension"); }
+                inferredIdx = i;
+                newShape.push_back(1);
+            } else if (dim == 0 and not allowZero) {
+                if (i >= shape.size()) { error(node, "copied dimension out of range"); }
+                newShape.push_back(shape[i]);
+            } else if (dim < 0) {
+                error(node, "invalid dimension " + std::to_string(dim));
+            } else {
+                newShape.push_back(dim);
+            }
+        }
+        if (inferredIdx) {
+            std::size_t const rest = sizeOf(newShape);
+            if (rest == 0 or sizeOf(shape) % rest != 0) { error(node, "cannot infer the dimension"); }
+            newShape[*inferredIdx] = sizeOf(shape) / rest;
+        }
+        if (sizeOf(newShape) != sizeOf(shape)) {
+            error(node, "cannot reshape " + toString(shape) + " to " + toString(newShape));
+        }
+        return newShape;
+    }
+
+    Shape Parser::flattenedShape(onnx::NodeProto const & node, Shape const & shape) const {
+        std::size_t const axis = normalizeAxis(node, getInt(node, "axis", 1), shape.size());
+        Shape const outer(shape.begin(), shape.begin() + axis);
+        Shape const inner(shape.begin() + axis, shape.end());
+        return {sizeOf(outer), sizeOf(inner)};
+    }
+
+    Shape Parser::squeezedShape(onnx::NodeProto const & node, Shape const & shape) const {
+        // Since opset 13, the axes are an input
+        std::vector<std::int64_t> axes = getInts(node, "axes", {});
+        if (hasInput(node, 1)) {
+            for (Float axis : getConstant(node, 1).values) {
+                axes.push_back(axis);
+            }
+        }
+        std::set<std::size_t> axesSet;
+        for (std::int64_t axis : axes) {
+            axesSet.insert(normalizeAxis(node, axis, shape.size()));
+        }
+        Shape newShape;
+        for (std::size_t i = 0; i < shape.size(); ++i) {
+            bool const squeezed = axesSet.empty() ? shape[i] == 1 : axesSet.contains(i);
+            if (not squeezed) {
+                newShape.push_back(shape[i]);
+                continue;
+            }
+            if (shape[i] != 1) { error(node, "cannot squeeze a dimension other than 1"); }
+        }
+        return newShape;
+    }
+
+    Shape Parser::unsqueezedShape(onnx::NodeProto const & node, Shape const & shape) const {
+        std::vector<std::int64_t> axes = getInts(node, "axes", {});
+        if (hasInput(node, 1)) {
+            for (Float axis : getConstant(node, 1).values) {
+                axes.push_back(axis);
+            }
+        }
+        std::size_t const newRank = shape.size() + axes.size();
+        std::set<std::size_t> axesSet;
+        for (std::int64_t axis : axes) {
+            axesSet.insert(normalizeAxis(node, axis, newRank));
+        }
+        if (axesSet.size() != axes.size()) { error(node, "repeated axes"); }
+        Shape newShape;
+        auto it = shape.begin();
+        for (std::size_t i = 0; i < newRank; ++i) {
+            newShape.push_back(axesSet.contains(i) ? 1 : *it++);
+        }
+        return newShape;
+    }
+
+    std::pair<Shape, std::vector<std::size_t>> Parser::transposed(onnx::NodeProto const & node,
+                                                                  Shape const & shape) const {
+        std::size_t const rank = shape.size();
+        std::vector<std::int64_t> defaultPerm(rank);
+        std::iota(defaultPerm.rbegin(), defaultPerm.rend(), 0);
+        auto const perm = getInts(node, "perm", defaultPerm);
+        if (perm.size() != rank) { error(node, "the permutation does not match the rank"); }
+        std::vector<std::size_t> axes;
+        for (std::int64_t axis : perm) {
+            axes.push_back(normalizeAxis(node, axis, rank));
+        }
+        if (std::set(axes.begin(), axes.end()).size() != rank) { error(node, "invalid permutation"); }
+
+        Shape newShape;
+        for (std::size_t axis : axes) {
+            newShape.push_back(shape[axis]);
+        }
+        auto const strides = stridesOf(shape);
+        auto const newStrides = stridesOf(newShape);
+        std::vector<std::size_t> inputIndices(sizeOf(shape));
+        for (std::size_t outIdx = 0; outIdx < inputIndices.size(); ++outIdx) {
+            std::size_t inIdx = 0;
+            for (std::size_t i = 0; i < rank; ++i) {
+                inIdx += (outIdx / newStrides[i] % newShape[i]) * strides[axes[i]];
+            }
+            inputIndices[outIdx] = inIdx;
+        }
+        return {std::move(newShape), std::move(inputIndices)};
+    }
+
+    std::vector<std::size_t> Parser::broadcastIndices(onnx::NodeProto const & node, Shape const & constShape) const {
+        Shape const & shape = currentShape;
+        // Numpy-style, but the result must have the shape of the variable
+        if (constShape.size() > shape.size()) { error(node, "the constant has a larger rank than the variable"); }
+        std::size_t const offset = shape.size() - constShape.size();
+        for (std::size_t i = 0; i < constShape.size(); ++i) {
+            if (constShape[i] != 1 and constShape[i] != shape[offset + i]) {
+                error(node, "cannot broadcast " + toString(constShape) + " to " + toString(shape));
+            }
+        }
+        auto const strides = stridesOf(shape);
+        auto const constStrides = stridesOf(constShape);
+        std::vector<std::size_t> indices(sizeOf(shape));
+        for (std::size_t idx = 0; idx < indices.size(); ++idx) {
+            std::size_t constIdx = 0;
+            for (std::size_t i = 0; i < constShape.size(); ++i) {
+                if (constShape[i] == 1) { continue; }
+                constIdx += (idx / strides[offset + i] % shape[offset + i]) * constStrides[i];
+            }
+            indices[idx] = constIdx;
+        }
+        return indices;
+    }
+
+    std::pair<std::vector<Window>, Shape> Parser::poolWindows(onnx::NodeProto const & node) const {
+        Shape const & shape = currentShape;
+        if (shape.size() != 4 or shape[0] != 1) { error(node, "supported only for inputs of shape [1,C,H,W]"); }
+        std::string const autoPad = getString(node, "auto_pad", "NOTSET");
+        if (autoPad != "NOTSET" and autoPad != "VALID") { error(node, "unsupported auto_pad " + autoPad); }
+        if (getInt(node, "ceil_mode", 0) != 0) { error(node, "unsupported ceil_mode"); }
+        if (getSizes(node, "dilations", {1, 1}) != std::vector<std::size_t>{1, 1}) {
+            error(node, "unsupported dilations");
+        }
+        auto const kernel = getSizes(node, "kernel_shape", {});
+        auto const strides = getSizes(node, "strides", {1, 1});
+        auto const pads =
+            autoPad == "VALID" ? std::vector<std::size_t>{0, 0, 0, 0} : getSizes(node, "pads", {0, 0, 0, 0});
+        if (kernel.size() != 2 or strides.size() != 2 or pads.size() != 4) {
+            error(node, "unexpected sizes of the attributes");
+        }
+        if (std::ranges::find(kernel, 0) != kernel.end() or std::ranges::find(strides, 0) != strides.end()) {
+            error(node, "zero kernel size or stride");
+        }
+
+        std::size_t const channels = shape[1];
+        std::size_t const height = shape[2];
+        std::size_t const width = shape[3];
+        // pads: [height begin, width begin, height end, width end]
+        std::size_t const paddedHeight = height + pads[0] + pads[2];
+        std::size_t const paddedWidth = width + pads[1] + pads[3];
+        if (paddedHeight < kernel[0] or paddedWidth < kernel[1]) { error(node, "the kernel is larger than the input"); }
+        std::size_t const outHeight = (paddedHeight - kernel[0]) / strides[0] + 1;
+        std::size_t const outWidth = (paddedWidth - kernel[1]) / strides[1] + 1;
+
+        std::vector<Window> windows;
+        windows.reserve(channels * outHeight * outWidth);
+        for (std::size_t c = 0; c < channels; ++c) {
+            for (std::size_t oh = 0; oh < outHeight; ++oh) {
+                for (std::size_t ow = 0; ow < outWidth; ++ow) {
+                    Window window;
+                    for (std::size_t kh = 0; kh < kernel[0]; ++kh) {
+                        for (std::size_t kw = 0; kw < kernel[1]; ++kw) {
+                            std::size_t const paddedH = oh * strides[0] + kh;
+                            std::size_t const paddedW = ow * strides[1] + kw;
+                            if (paddedH < pads[0] or paddedW < pads[1]) { continue; }
+                            std::size_t const h = paddedH - pads[0];
+                            std::size_t const w = paddedW - pads[1];
+                            if (h >= height or w >= width) { continue; }
+                            window.push_back((c * height + h) * width + w);
+                        }
+                    }
+                    if (window.empty()) { error(node, "a window covers only the padding"); }
+                    windows.push_back(std::move(window));
                 }
             }
         }
-        newShape.append( dimSize );
+        return {std::move(windows), Shape{1, channels, outHeight, outWidth}};
     }
 
-    if ( inferredIndex != -1 )
-    {
-        newShape[inferredIndex] = tensorSize( oldShape ) / tensorSize( newShape );
-    }
-    return newShape;
-}
+    std::unique_ptr<Network> Parser::parse() {
+        auto const & graph = model.graph();
 
-void checkEndianness()
-{
-    int num = 1;
-    bool systemIsLittleEndian = *(char *)&num == 1;
-    if ( !systemIsLittleEndian )
-    {
-        String errorMessage = "Support for Onnx files on non-little endian systems is not "
-                              "currently implemented on the command line";
-        throw std::logic_error(  errorMessage.ascii() );
-    }
-}
-
-const onnx::AttributeProto *
-findAttribute( onnx::NodeProto &node, String name, onnx::AttributeProto_AttributeType expectedType )
-{
-    for ( const onnx::AttributeProto &attr : node.attribute() )
-    {
-        if ( attr.name() == name.ascii() )
-        {
-            if ( attr.type() != expectedType )
-            {
-                illTypedAttributeError( node, attr, expectedType );
-            }
-            return &attr;
-        }
-    }
-    return nullptr;
-}
-
-float getFloatAttribute( onnx::NodeProto &node, String name, float defaultValue )
-{
-    const onnx::AttributeProto *attr =
-        findAttribute( node, name, onnx::AttributeProto_AttributeType_FLOAT );
-    if ( attr == nullptr )
-    {
-        return defaultValue;
-    }
-    return attr->f();
-}
-
-String getStringAttribute( onnx::NodeProto &node, String name, String defaultValue )
-{
-    const onnx::AttributeProto *attr =
-        findAttribute( node, name, onnx::AttributeProto_AttributeType_STRING );
-    if ( attr == nullptr )
-    {
-        return defaultValue;
-    }
-    return attr->s();
-}
-
-int getIntAttribute( onnx::NodeProto &node, String name, int defaultValue )
-{
-    const onnx::AttributeProto *attr =
-        findAttribute( node, name, onnx::AttributeProto_AttributeType_INT );
-    if ( attr == nullptr )
-    {
-        return defaultValue;
-    }
-    return attr->i();
-}
-
-int getRequiredIntAttribute( onnx::NodeProto &node, String name )
-{
-    const onnx::AttributeProto *attr =
-        findAttribute( node, name, onnx::AttributeProto_AttributeType_INT );
-    if ( attr == nullptr )
-    {
-        missingAttributeError( node, name );
-    }
-    return attr->i();
-}
-
-const onnx::AttributeProto *getTensorAttribute( onnx::NodeProto &node, String name )
-{
-    const onnx::AttributeProto *attr =
-        findAttribute( node, name, onnx::AttributeProto_AttributeType_TENSOR );
-    if ( attr == nullptr )
-    {
-        missingAttributeError( node, name );
-    }
-    return attr;
-}
-
-Vector<int> getIntsAttribute( onnx::NodeProto &node, String name, Vector<int> &defaultValue )
-{
-    const onnx::AttributeProto *attr =
-        findAttribute( node, name, onnx::AttributeProto_AttributeType_INTS );
-    if ( attr == nullptr )
-    {
-        return defaultValue;
-    }
-
-    Vector<int> result;
-    for ( int i = 0; i < attr->ints_size(); i++ )
-    {
-        result.append( attr->ints( i ) );
-    }
-    return result;
-}
-
-Vector<unsigned int>
-getNonNegativeIntsAttribute( onnx::NodeProto &node, String name, Vector<uint> &defaultValue )
-{
-    const onnx::AttributeProto *attr =
-        findAttribute( node, name, onnx::AttributeProto_AttributeType_INTS );
-    if ( attr == nullptr )
-    {
-        return defaultValue;
-    }
-
-    Vector<unsigned int> result;
-    for ( int i = 0; i < attr->ints_size(); i++ )
-    {
-        int value = attr->ints( i );
-        if ( value >= 0 )
-        {
-            result.append( (uint)value );
-        }
-        else
-        {
-            String location =
-                Stringf( "attribute '%s' on node '%s'", name.ascii(), node.name().c_str() );
-            unexpectedNegativeValue( value, location );
-        }
-    }
-    return result;
-}
-
-
-Vector<double> getTensorFloatValues( const onnx::TensorProto &tensor, const TensorShape shape )
-{
-    int size = tensorSize( shape );
-    std::string raw_data = tensor.raw_data();
-    Vector<double> result;
-    if ( raw_data.size() != 0 )
-    {
-        checkEndianness();
-        const char *bytes = raw_data.c_str();
-        const float *floats = reinterpret_cast<const float *>( bytes );
-        for ( int i = 0; i < size; i++ )
-        {
-            result.append( *( floats + i ) );
-        }
-    }
-    else
-    {
-        for ( int i = 0; i < size; i++ )
-        {
-            result.append( tensor.float_data( i ) );
-        }
-    }
-    return result;
-}
-
-Vector<int64_t> getTensorIntValues( const onnx::TensorProto &tensor, const TensorShape shape )
-{
-    int size = tensorSize( shape );
-    std::string raw_data = tensor.raw_data();
-    Vector<int64_t> result;
-    if ( raw_data.size() != 0 )
-    {
-        checkEndianness();
-        const char *bytes = raw_data.c_str();
-        const int64_t *ints = reinterpret_cast<const int64_t *>( bytes );
-        for ( int i = 0; i < size; i++ )
-        {
-            int64_t value = *( ints + i );
-            result.append( value );
-        }
-    }
-    else
-    {
-        for ( int i = 0; i < size; i++ )
-        {
-            int value = tensor.int64_data( i );
-            result.append( value );
-        }
-    }
-    return result;
-}
-
-Vector<int32_t> getTensorInt32Values( const onnx::TensorProto &tensor, const TensorShape shape )
-{
-    int size = tensorSize( shape );
-    std::string raw_data = tensor.raw_data();
-    Vector<int32_t> result;
-    if ( raw_data.size() != 0 )
-    {
-        checkEndianness();
-        const char *bytes = raw_data.c_str();
-        const int32_t *int32 = reinterpret_cast<const int32_t *>( bytes );
-        for ( int i = 0; i < size; i++ )
-        {
-            int32_t value = *( int32 + i );
-            result.append( value );
-        }
-    }
-    else
-    {
-        for ( int i = 0; i < size; i++ )
-        {
-            int32_t value = tensor.int32_data( i );
-            result.append( value );
-        }
-    }
-    return result;
-}
-
-bool OnnxParser::isConstantNode( String name )
-{
-    return _constantIntTensors.exists( name ) || _constantFloatTensors.exists( name ) ||
-           _constantInt32Tensors.exists( name );
-}
-
-void OnnxParser::insertConstant( String name,
-                                 const onnx::TensorProto &tensor,
-                                 const TensorShape shape )
-{
-    checkTensorDataSourceIsInternal( tensor );
-
-    onnx::TensorProto_DataType dataType =
-        static_cast<onnx::TensorProto_DataType>( tensor.data_type() );
-    if ( dataType == onnx::TensorProto_DataType_INT64 )
-    {
-        _constantIntTensors.insert( name, getTensorIntValues( tensor, shape ) );
-    }
-    else if ( dataType == onnx::TensorProto_DataType_FLOAT )
-    {
-        _constantFloatTensors.insert( name, getTensorFloatValues( tensor, shape ) );
-    }
-    else if ( dataType == onnx::TensorProto_DataType_BOOL )
-    {
-        // NOTE: INT32, INT16, INT8, INT4, UINT16, UINT8, UINT4, BOOL, FLOAT16,
-        // BFLOAT16, FLOAT8E4M3FN, FLOAT8E4M3FNUZ, FLOAT8E5M2, FLOAT8E5M2FNUZ
-        // are all represented as an int32. Support for those should be added later
-        // when there is a practical need.
-        _constantInt32Tensors.insert( name, getTensorInt32Values( tensor, shape ) );
-    }
-    else
-    {
-        unimplementedConstantTypeError( dataType );
-    }
-}
-
-void OnnxParser::transferValues( String oldName, String newName )
-{
-    // Propagate constant tensor mappings so an Identity (or Dropout/Reshape)
-    // node's output name can be used to look up the same underlying data.
-    if ( _constantIntTensors.exists( oldName ) )
-    {
-        _constantIntTensors.insert( newName, _constantIntTensors[oldName] );
-    }
-    else if ( _constantFloatTensors.exists( oldName ) )
-    {
-        _constantFloatTensors.insert( newName, _constantFloatTensors[oldName] );
-    }
-    else if ( _constantInt32Tensors.exists( oldName ) )
-    {
-        _constantInt32Tensors.insert( newName, _constantInt32Tensors[oldName] );
-    }
-    // Variable maps (_varMap) are not used in the Network2 path; no action needed.
-}
-
-/*******************
- * Private methods *
- *******************/
-
-OnnxParser::OnnxParser(
-                        std::string_view path,
-                        const Set<String> inputNames,
-                        const Set<String> terminalNames,
-                        Network2 *net )
-    : _net{net}
-{
-    // open file in binary mode and move to end to get file size
-    std::ifstream input( std::string(path), std::ios::ate | std::ios::binary );
-
-    // std::ifstream file{std::string{filename}};
-
-
-    // check if file opened successfully
-    if ( !input.is_open() ) {
-        throw std::runtime_error( "Failed to open ONNX file: " + std::string(path) );
-    }
-
-    // get current position in file (file size)
-    std::streamsize size = input.tellg();
-
-    // check if file is empty
-    if ( size <= 0 ) {
-        throw std::runtime_error( "ONNX file is empty or unreadable: " + std::string(path) );
-    }
-
-    // move to start of file
-    input.seekg( 0, std::ios::beg );
-
-    // read raw data
-    Vector<char> buffer( size );
-    input.read( buffer.data(), size );
-
-    // check if read was successful
-    if ( !input ) {
-        throw std::runtime_error( "Failed to read ONNX file: " + std::string(path) );
-    }
-
-    // parse protobuf
-    onnx::ModelProto model;
-    if ( !model.ParseFromArray( buffer.data(), size ) ) {
-        throw std::runtime_error( "Failed to parse ONNX file: " + std::string(path) );
-    }
-    _network = model.graph();
-
-    _numberOfFoundInputs = 0;
-
-
-    if ( inputNames.empty() )
-    {
-        _inputNames = readInputNames();
-    }
-    else
-    {
-        validateUserInputNames( inputNames );
-        _inputNames = inputNames;
-    }
-
-    if ( terminalNames.empty() )
-    {
-        _terminalNames = readOutputNames();
-    }
-    else
-    {
-        validateUserTerminalNames( terminalNames );
-        _terminalNames = terminalNames;
-    }
-}
-
-void OnnxParser::validateUserInputNames( const Set<String> &inputNames )
-{
-    // Collate all input nodes
-    Set<String> allInputNames;
-    for ( const onnx::ValueInfoProto &node : _network.input() )
-    {
-        const std::string name = node.name();
-        if ( isConstantNode( name ) )
-            continue;
-
-        if ( allInputNames.exists( name ) )
-        {
-            String errorMessage = Stringf(
-                "Input nodes in Onnx network must have a unique name but found duplicate name '%s'",
-                name.c_str() );
-            throw std::logic_error( errorMessage.ascii() );
-        }
-        else
-        {
-            allInputNames.insert( name );
-        }
-    }
-
-    // Validate the provided inputs
-    for ( String inputName : inputNames )
-    {
-        if ( !allInputNames.exists( inputName ) )
-        {
-            String errorMessage = Stringf( "Input %s not found in graph!", inputName.ascii() );
-            throw std::logic_error( errorMessage.ascii() );
-        }
-    }
-}
-
-void OnnxParser::validateUserTerminalNames( const Set<String> &terminalNames )
-{
-    for ( String terminalName : terminalNames )
-    {
-        for ( auto node : _network.node() )
-        {
-            for ( String outputNodeName : node.output() )
-            {
-                if ( terminalName == outputNodeName )
-                    return;
-            }
+        for (auto const & init : graph.initializer()) {
+            constants.emplace(init.name(), readTensor(init));
         }
 
-        String errorMessage = Stringf( "Output %s not found in graph!", terminalName.ascii() );
-        throw std::logic_error( errorMessage.ascii() );
-    }
-}
-
-const Set<String> OnnxParser::readInputNames()
-{
-    // TODO: this is only for debug!
-#ifndef NDEBUG
-    std::cout << "_network.input().size: " << _network.input().size() << std::endl;
-    std::cout << "_network.initializer().size: " << _network.initializer().size() << std::endl;
-    std::cout << "_network.output().size: " << _network.output().size() << std::endl;
-    std::cout << "_terminalNames.size: " << _terminalNames.size() << std::endl;
-    std::cout << "network.input_size: " << _network.input_size() << std::endl;
-#endif
-
-    assert(_network.input().size() >= 1 );
-
-    Set<String> initializerNames;
-    for ( auto &initNode : _network.initializer() )
-    {
-#ifndef NDEBUG
-        std::cout << "ONNX LOG: Found initialiser '" << initNode.name() << "'" << std::endl;
-#endif
-        initializerNames.insert( initNode.name() );
-    }
-
-    Set<String> inputNames;
-    for ( auto &inputNode : _network.input() )
-    {
-#ifndef NDEBUG
-        std::cout << "ONNX LOG: Found input '" << inputNode.name() << "'" << std::endl;
-#endif
-        inputNames.insert( inputNode.name() );
-    }
-
-    return Set<String>::difference( inputNames, initializerNames );
-}
-
-const Set<String> OnnxParser::readOutputNames()
-{
-    Set<String> outputNames;
-    for ( auto &outputNode : _network.output() )
-    {
-        // ONNX_LOG( Stringf( "Found output '%s'", outputNode.name().c_str() ).ascii() );
-
-#ifndef NDEBUG
-        std::cout << "ONNX LOG: Found output '" << outputNode.name() << "'" << std::endl;
-#endif
-        outputNames.insert( outputNode.name() );
-    }
-    return outputNames;
-}
-
-void OnnxParser::initializeShapeAndConstantMaps()
-{
-    // Add shapes for inputs
-    for ( auto input : _network.input() )
-    {
-        String inputName = input.name();
-        _shapeMap.insert( inputName, shapeOfInput( input ) );
-
-        // If this is one of the specified inputs, create new variables
-        if ( _inputNames.exists( inputName ) )
-        {
-            _processedNodes.insert( inputName );
-            _numberOfFoundInputs += 1;
-            // Vector<Variable> nodeVars = makeNodeVariables( inputName, true );
+        // Older exporters list the initializers also as inputs
+        std::vector<onnx::ValueInfoProto const *> inputs;
+        for (auto const & input : graph.input()) {
+            if (not constants.contains(input.name())) { inputs.push_back(&input); }
         }
-    }
+        if (inputs.size() != 1) { error("expected one input, got " + std::to_string(inputs.size())); }
+        if (graph.output_size() != 1) { error("expected one output, got " + std::to_string(graph.output_size())); }
 
-    // Initialise constants
-    for ( const onnx::TensorProto &constant : _network.initializer() )
-    {
-        String constantName = constant.name();
-        if ( isConstantNode( constantName ) )
-        {
-            String errorMessage = Stringf( "Initializers in Onnx network must have a unique name "
-                                           "but found duplicate name '%s'",
-                                           constantName.ascii() );
-            throw std::logic_error( errorMessage.ascii() );
-        }
-        else
-        {
-            TensorShape constantShape = shapeOfConstant( constant );
-            _shapeMap.insert( constantName, constantShape );
-            _processedNodes.insert( constantName );
-            insertConstant( constantName, constant, constantShape );
-        }
-    }
-}
+        current = inputs.front()->name();
+        currentShape = readInputShape(*inputs.front());
+        variables.insert(current);
+        std::size_t const nInputs = sizeOf(currentShape);
 
-void OnnxParser::validateAllInputsAndOutputsFound()
-{
-    // By this point, all input variables need to have been found
-    if ( _numberOfFoundInputs != _inputNames.size() )
-    {
-        String errorMessage = "These input variables could not be found:";
-        for ( String inputName : _inputNames )
-        // {
-        //     if ( !_varMap.exists( inputName ) )
-        //     {
-        //         String space = " ";
-        //         errorMessage += space + inputName;
-        //     }
-        // }
-        throw std::logic_error( "SOME INPUTS NOT FOUND!" );
-    }
-
-    // Mark the output variables
-    // for ( String terminalName : _terminalNames )
-    // {
-    //     for ( Variable var : _varMap[terminalName] )
-    //     {
-    //         _query.markOutputVariable( var );
-    //     }
-    // }
-}
-
-/**
- * @brief Processes the graph, adding all the generated constraints to the query.
- * Unlike the Python implementation, at the moment assumes there is only a single output.
- *
- * @param inputNames The names of the input nodes to start at.
- * @param terminalNames The names of the output node to end at.
- * @param query The query in which to store the generated constraints.
- */
-void OnnxParser::processGraph()
-{
-    initializeShapeAndConstantMaps();
-    for ( String terminalName : _terminalNames )
-    {
-        processNode( terminalName, true );
-    }
-    validateAllInputsAndOutputsFound();
-
-    // Set input/output shapes on the Network2 object if we are building one.
-    if ( _net )
-    {
-        // Input shape: take the first named input (without the batch dimension).
-        for ( String inputName : _inputNames )
-        {
-            TensorShape const &ts = _shapeMap[inputName];
-            NetworkLayer::Shape shape;
-            // Drop the leading batch dimension (index 0) if present and > 1 dims.
-            std::size_t start = ( ts.size() > 1 && ts[0] <= 1 ) ? 1 : 0;
-            for ( std::size_t i = start; i < ts.size(); ++i )
-                shape.push_back( static_cast<std::size_t>( ts[i] ) );
-            _net->setInputShape( shape );
-            break; // only one input node expected
+        for (auto const & node : graph.node()) {
+            processNode(node);
         }
 
-        // Output shape: take the first terminal node.
-        for ( String termName : _terminalNames )
-        {
-            TensorShape const &ts = _shapeMap[termName];
-            NetworkLayer::Shape shape;
-            std::size_t start = ( ts.size() > 1 && ts[0] <= 1 ) ? 1 : 0;
-            for ( std::size_t i = start; i < ts.size(); ++i )
-                shape.push_back( static_cast<std::size_t>( ts[i] ) );
-            _net->setOutputShape( shape );
-            break;
+        if (graph.output(0).name() != current) {
+            error("the output '" + graph.output(0).name() + "' is not the end of the chain of operators");
         }
-    }
-}
 
-/**
- * @brief Recursively processes the structure of the graph, adding the relevant
- * constraints for each node as it goes. Takes in a string rather than a NodeProto
- * as we initially pass in the output which is *not* a NodeProto.
- *
- * @param node
- * @param makeEquations
- */
-void OnnxParser::processNode( String &nodeName, bool makeEquations )
-{
-    if ( _processedNodes.exists( nodeName ) )
-        return;
-
-    if ( _inputNames.exists( nodeName ) )
-    {
-        _numberOfFoundInputs += 1;
-        // If an inputName is an intermediate layer of the network, we don't need to create
-        // equations for its inputs. However, we still need to call makeEquations in order to
-        // compute shapes. We just need to set the makeEquations flag to false
-        makeEquations = false;
+        // ONNX models carry no input domain
+        Vector<spexplain::Float> inputMinimums(nInputs, 0);
+        Vector<spexplain::Float> inputMaximums(nInputs, 1);
+        return std::make_unique<Network>(std::move(inputMinimums), std::move(inputMaximums), std::move(layers));
     }
 
-    _processedNodes.insert( nodeName );
-
-    List<onnx::NodeProto> nodes = getNodesWithOutput( nodeName );
-    assert( nodes.size() == 1 );
-    onnx::NodeProto &node = nodes.front();
-
-    // First recursively process the input nodes.
-    // This ensures that shapes and values of a node's inputs have been computed first.
-    for ( auto inputNode : getInputsToNode( node ) )
-    {
-        processNode( inputNode, makeEquations );
-    }
-
-    // Compute node's shape and create Marabou equations as needed
-    //TODO: I guess I have to create the node object here and add it to the network!
-    makeNodeObjects( node, makeEquations );
-
-    // Create new variables when we find one of the inputs
-    // if ( _inputNames.exists( nodeName ) )
-    // {
-    //     Vector<Variable> vars = makeNodeVariables( nodeName, true );
-    // }
-}
-
-/**
- * @brief Assuming the node's shape is known, return a set of new variables in the same shape
- */
-// Vector<Variable> OnnxParser::makeNodeVariables( String &nodeName, bool isInput )
-// {
-//     assert( !_varMap.exists( nodeName ) );
-//     TensorShape shape = _shapeMap[nodeName];
-//     int size = tensorSize( shape );
-//
-//     Vector<Variable> variables;
-//     for ( int i = 0; i < size; i++ )
-//     {
-//         Variable variable = _query.getNewVariable();
-//         variables.append( variable );
-//         if ( isInput )
-//         {
-//             _query.markInputVariable( variable );
-//         }
-//     }
-//     _varMap.insert( nodeName, variables );
-//     return variables;
-// }
-
-List<onnx::NodeProto> OnnxParser::getNodesWithOutput( String &nodeName )
-{
-    List<onnx::NodeProto> nodes;
-    for ( auto node : _network.node() )
-    {
-        for ( auto outputName : node.output() )
-        {
-            if ( outputName == nodeName.ascii() )
-            {
-                nodes.append( node );
-                break;
-            }
+    void Parser::processNode(onnx::NodeProto const & node) {
+        if (not node.domain().empty() and node.domain() != "ai.onnx") {
+            error(node, "unsupported domain '" + node.domain() + "'");
         }
-    }
-    return nodes;
-}
+        if (node.output_size() < 1) { error(node, "no output"); }
 
-Set<String> OnnxParser::getInputsToNode( onnx::NodeProto &node )
-{
-    Set<String> inputNames;
-    for ( String inputNodeName : node.input() )
-    {
-        if ( getNodesWithOutput( inputNodeName ).size() >= 1 )
-        {
-            inputNames.insert( inputNodeName );
-        }
-    }
-    return inputNames;
-}
-
-/**
- * @brief Compute the shape and values of a node assuming the input shapes
- * and values have been computed already.
- *
- * @param node Name of node for which we want to compute the output shape
- * @param makeEquations Create Marabou equations for this node if True
- */
-void OnnxParser::makeNodeObjects( onnx::NodeProto &node, bool makeEquations )
-{
-    auto nodeType = node.op_type().c_str();
-    // ONNX_LOG(
-        // Stringf( "Processing node '%s' of type '%s'", node.name().c_str(), nodeType ).ascii() );
-#ifndef NDEBUG
-    std::cout << "ONNX LOG: Processing node '" << node.name() << "' of type '" << nodeType << "'" << std::endl;
-#endif
-
-    if ( strcmp( nodeType, "Constant" ) == 0 )
-    {
-        constant( node );
-    }
-    else if ( strcmp( nodeType, "Identity" ) == 0 )
-    {
-        identity( node );
-    }
-    else if ( strcmp( nodeType, "Dropout" ) == 0 )
-    {
-        // dropout( node );
-        std::cout << "Calling dropout function" << std::endl;
-        std::cout << node.name() << ": dropout function not implemented yet!" << std::endl;
-    }
-    else if ( strcmp( nodeType, "Cast" ) == 0 )
-    {
-        cast( node );
-    }
-    else if ( strcmp( nodeType, "Reshape" ) == 0 )
-    {
-        reshape( node );
-    }
-    else if ( strcmp( nodeType, "Flatten" ) == 0 )
-    {
-        flatten( node );
-    }
-    else if ( strcmp( nodeType, "Transpose" ) == 0 )
-    {
-        transpose( node );
-    }
-    else if ( strcmp( nodeType, "Squeeze" ) == 0 )
-    {
-        // squeeze( node );
-        std::cout << "Calling squeeze function" << std::endl;
-        std::cout << node.name() << ": squeeze function not implemented!" << std::endl;
-    }
-    else if ( strcmp( nodeType, "Unsqueeze" ) == 0 )
-    {
-        // unsqueeze( node );
-        std::cout << "Calling unsqueeze function" << std::endl;
-        std::cout << node.name() << ": unsqueeze function not implemented!" << std::endl;
-    }
-    else if ( strcmp( nodeType, "BatchNormalization" ) == 0 )
-    {
-        // batchNormEquations( node, makeEquations );
-        std::cout << "Calling batchNormEquations function" << std::endl;
-        std::cout << node.name() << ": batchNormEquations function not implemented!" << std::endl;
-    }
-    else if ( strcmp( nodeType, "MaxPool" ) == 0 )
-    {
-        maxPoolEquations( node, makeEquations );
-    }
-    else if ( strcmp( nodeType, "AveragePool" ) == 0 )
-    {
-        avgPoolEquations( node, makeEquations );
-    }
-    else if ( strcmp( nodeType, "Conv" ) == 0 )
-    {
-        convEquations( node, makeEquations );
-    }
-    else if ( strcmp( nodeType, "Gemm" ) == 0 )
-    {
-        gemmEquations( node, makeEquations );
-    }
-    else if ( strcmp( nodeType, "Add" ) == 0 )
-    {
-        String outputName = node.output()[0];
-        String input1Name = node.input()[0];
-        String input2Name = node.input()[1];
-
-        bool input1IsConst = isConstantNode( input1Name );
-        bool input2IsConst = isConstantNode( input2Name );
-
-        if ( input1IsConst && input2IsConst )
-        {
-            // Constant folding for float tensors only (sufficient for current models).
-            Vector<double> c1 = _constantFloatTensors[input1Name];
-            Vector<double> c2 = _constantFloatTensors[input2Name];
-            Vector<double> out;
-            for ( std::size_t i = 0; i < c1.size(); ++i )
-                out.append( c1[i] + c2[i % c2.size()] );
-            _constantFloatTensors.insert( outputName, out );
-            _shapeMap[outputName] = _shapeMap[input1Name];
-        }
-        else
-        {
-            if ( !input1IsConst && !input2IsConst )
-            {
-                throw std::logic_error( "Add of two variable tensors is not yet supported" );
-            }
-
-            String varName = input1IsConst ? input2Name : input1Name;
-            String constName = input1IsConst ? input1Name : input2Name;
-
-            _shapeMap[outputName] = _shapeMap[varName];
-            if ( makeEquations && _net )
-            {
-                TensorShape varShape = _shapeMap[varName];
-                NetworkLayer::Shape layerShape;
-                std::size_t start = ( varShape.size() > 1 && varShape[0] <= 1 ) ? 1 : 0;
-                for ( std::size_t i = start; i < varShape.size(); ++i )
-                    layerShape.push_back( static_cast<std::size_t>( varShape[i] ) );
-
-                Vector<double> const &biasRaw = _constantFloatTensors[constName];
-                NetworkLayer::Values bias( biasRaw.begin(), biasRaw.end() );
-                _net->addLayer( std::make_unique<AddLayer>( layerShape, std::move( bias ) ) );
-            }
-        }
-    }
-    else if ( strcmp( nodeType, "Sub" ) == 0 )
-    {
-        // scaleAndAddEquations( node, makeEquations, 1, -1 );
-        std::cout << "Calling scaleAndAddEquations function" << std::endl;
-        std::cout << node.name() << ": sub function not implemented!" << std::endl;
-    }
-    else if ( strcmp( nodeType, "Relu" ) == 0 )
-    {
-        reluEquations( node, makeEquations );
-    }
-    else if ( strcmp( nodeType, "MatMul" ) == 0 )
-    {
-        matMulEquations( node, makeEquations );
-    }
-    else if ( strcmp( nodeType, "Sigmoid" ) == 0 )
-    {
-        sigmoidEquations( node, makeEquations );
-    }
-    else
-    {
-        unsupportedError( node );
-    }
-}
-
-/**
- * @brief Processes a constant node in the network.
- * https://github.com/onnx/onnx/blob/main/docs/Operators.md#Constant
- *
- * @param node The ONNX node
- */
-void OnnxParser::constant( onnx::NodeProto &node )
-{
-    String outputNodeName = node.output()[0];
-    const onnx::TensorProto &value = getTensorAttribute( node, "value" )->t();
-    const TensorShape shape = shapeOfConstant( value );
-
-    _shapeMap[outputNodeName] = shape;
-    insertConstant( outputNodeName, value, shape );
-}
-
-/**
- * @brief Processes an identity node in the network.
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#Identity
- *
- * An Identity node is a pure pass-through: it simply forwards its input tensor
- * to a new output name without any computation.  ONNX exporters (e.g. TF→ONNX)
- * routinely insert one at each graph output so the output tensor gets the
- * user-facing name.  For Network2 we only need to propagate the shape; no layer
- * is added because evaluation is a no-op.
- *
- * @param node The ONNX node
- */
-void OnnxParser::identity( onnx::NodeProto &node )
-{
-    String outputNodeName = node.output()[0];
-    String inputNodeName  = node.input()[0];
-
-    // Propagate shape so downstream nodes (and processGraph) can look it up.
-    _shapeMap[outputNodeName] = _shapeMap[inputNodeName];
-
-    // Propagate any constant tensor mappings (needed if this node feeds another
-    // constant-consuming op).  Variable maps are not used in the Network2 path.
-    transferValues( inputNodeName, outputNodeName );
-
-    // Nothing is added to _net: Identity has no effect at evaluation time.
-}
-
-/**
- * @brief Processes a dropout node in the network.
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#Dropout
- *
- * @param node The ONNX node
- */
-// void OnnxParser::dropout( onnx::NodeProto &node )
-// {
-//     if ( node.input().size() == 3 )
-//     {
-//         String trainingModeName = node.input()[2];
-//         if ( !_constantInt32Tensors.exists( trainingModeName ) )
-//         {
-//             missingNodeError( trainingModeName );
-//         }
-//         else if ( _constantInt32Tensors[trainingModeName][0] )
-//         {
-//             // training mode is set to true
-//             throw std::logic_error("only supports training_mode=false in Dropout" );
-//         }
-//     }
-//
-//     identity( node );
-// }
-
-/**
- * @brief Processes a cast node in the network.
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#Cast
- *
- * @param node The ONNX node
- */
-void OnnxParser::cast( onnx::NodeProto &node )
-{
-    String outputNodeName = node.output()[0];
-    String inputNodeName = node.input()[0];
-    _shapeMap[outputNodeName] = _shapeMap[inputNodeName];
-
-    onnx::TensorProto_DataType to =
-        static_cast<onnx::TensorProto_DataType>( getRequiredIntAttribute( node, "to" ) );
-
-    if ( _constantIntTensors.exists( inputNodeName ) )
-    {
-        Vector<int64_t> tensor = _constantIntTensors[inputNodeName];
-        if ( to == onnx::TensorProto_DataType_INT64 )
-        {
-            _constantIntTensors.insert( outputNodeName, tensor );
-        }
-        else if ( to == onnx::TensorProto_DataType_FLOAT )
-        {
-            Vector<double> castTensor = Vector<double>( tensor.size() );
-            for ( PackedTensorIndices i = 0; i < tensor.size(); i++ )
-                castTensor[i] = static_cast<double>( tensor[i] );
-            _constantFloatTensors.insert( outputNodeName, castTensor );
-        }
-        else
-        {
-            unsupportedCastError( onnx::TensorProto_DataType_INT64, to );
-        }
-    }
-    else if ( _constantFloatTensors.exists( inputNodeName ) )
-    {
-        Vector<double> tensor = _constantFloatTensors[inputNodeName];
-        if ( to == onnx::TensorProto_DataType_INT64 )
-        {
-            Vector<int64_t> castTensor = Vector<int64_t>( tensor.size() );
-            for ( PackedTensorIndices i = 0; i < tensor.size(); i++ )
-                castTensor[i] = static_cast<int64_t>( tensor[i] );
-            _constantIntTensors.insert( outputNodeName, castTensor );
-        }
-        else if ( to == onnx::TensorProto_DataType_FLOAT )
-        {
-            _constantFloatTensors.insert( outputNodeName, tensor );
-        }
-        else
-        {
-            unsupportedCastError( onnx::TensorProto_DataType_FLOAT, to );
-        }
-    }
-}
-
-/**
- * @brief Processes an reshape node in the network.
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#Reshape
- *
- * @param node The ONNX node
- */
-void OnnxParser::reshape( onnx::NodeProto &node )
-{
-    // Assume first input is array to be reshaped, second input is the new shape array
-    String inputNodeName = node.input()[0];
-    String shapeNodeName = node.input()[1];
-
-    String outputNodeName = node.output()[0];
-
-    bool allowZeroes = getIntAttribute( node, "allowzero", 0 ) != 0;
-
-    TensorShape oldShape = _shapeMap[inputNodeName];
-    Vector<int64_t> newShapeTemplate = _constantIntTensors[shapeNodeName];
-    TensorShape newShape = instantiateReshapeTemplate( oldShape, newShapeTemplate, allowZeroes );
-    _shapeMap[outputNodeName] = newShape;
-
-    // Transfer constants/variables
-    transferValues( inputNodeName, outputNodeName );
-
-    if ( _net && !isConstantNode( inputNodeName ) )
-    {
-        NetworkLayer::Shape inShape = toLayerShape( oldShape, /*stripBatch=*/true );
-        NetworkLayer::Shape outShape = toLayerShape( newShape, /*stripBatch=*/true );
-        _net->addLayer( std::make_unique<ReshapeLayer>( std::move( inShape ), std::move( outShape ) ) );
-    }
-}
-
-/**
- * @brief Processes a "flatten" node in the network.
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#Flatten
- *
- * @param node The ONNX node
- */
-void OnnxParser::flatten( onnx::NodeProto &node )
-{
-    String outputNodeName = node.output()[0];
-    String inputNodeName = node.input()[0];
-
-    unsigned int axis = getIntAttribute( node, "axis", 1 );
-
-    TensorShape inputShape = _shapeMap[inputNodeName];
-    int dim1 = 1;
-    for ( unsigned int i = 0; i < axis; i++ )
-        dim1 *= inputShape[i];
-    int dim2 = 1;
-    for ( unsigned int i = axis; i < inputShape.size(); i++ )
-        dim2 *= inputShape[i];
-
-    TensorShape outputShape;
-    outputShape.append( dim1 );
-    outputShape.append( dim2 );
-    _shapeMap[outputNodeName] = outputShape;
-
-    transferValues( inputNodeName, outputNodeName );
-
-    if ( _net && !isConstantNode( inputNodeName ) )
-    {
-        NetworkLayer::Shape inShape = toLayerShape( inputShape, /*stripBatch=*/true );
-        NetworkLayer::Shape outShape = toLayerShape( outputShape, /*stripBatch=*/true );
-        _net->addLayer( std::make_unique<FlattenLayer>( std::move( inShape ), std::move( outShape ) ) );
-    }
-}
-
-/**
- * @brief Processes a "transpose" node in the network.
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#Transpose
- *
- * @param node The ONNX node
- */
-void OnnxParser::transpose( onnx::NodeProto &node )
-{
-    String inputNodeName = node.input()[0];
-    String outputNodeName = node.output()[0];
-
-    TensorShape inputShape = _shapeMap[inputNodeName];
-
-    Permutation defaultPerm = reversePermutation( inputShape.size() );
-    Permutation perm = getNonNegativeIntsAttribute( node, "perm", defaultPerm );
-
-    TensorShape outputShape = transposeVector( inputShape, perm );
-    _shapeMap[outputNodeName] = outputShape;
-
-    if ( _constantIntTensors.exists( inputNodeName ) )
-    {
-        Vector<int64_t> inputConstant = _constantIntTensors[inputNodeName];
-        _constantIntTensors.insert( outputNodeName,
-                                    transposeTensor( inputConstant, inputShape, perm ) );
-    }
-    else if ( _constantFloatTensors.exists( inputNodeName ) )
-    {
-        Vector<double> inputConstant = _constantFloatTensors[inputNodeName];
-        _constantFloatTensors.insert( outputNodeName,
-                                      transposeTensor( inputConstant, inputShape, perm ) );
-    }
-
-    if ( _net )
-    {
-        bool hasBatch = inputShape.size() > 1 && inputShape[0] <= 1;
-        NetworkLayer::Shape inShape = toLayerShape( inputShape, /*stripBatch=*/true );
-        TransposeLayer::Permutation layerPerm;
-        for ( std::size_t i = 0; i < perm.size(); ++i )
-        {
-            std::size_t p = perm[i];
-            if ( hasBatch && p == 0 )
+        std::size_t nVariableInputs = 0;
+        for (auto const & input : node.input()) {
+            // An omitted optional input
+            if (input.empty()) { continue; }
+            if (constants.contains(input)) { continue; }
+            if (input == current) {
+                ++nVariableInputs;
                 continue;
-            layerPerm.push_back( hasBatch ? p - 1 : p );
+            }
+            if (variables.contains(input)) {
+                error(node, "takes '" + input +
+                                "', which is not the output of the previous operator: "
+                                "only chains of operators are supported");
+            }
+            error(node, "unknown input '" + input + "'");
         }
-        _net->addLayer( std::make_unique<TransposeLayer>( std::move( inShape ), std::move( layerPerm ) ) );
-    }
-}
 
-/**
- * @brief Processes a "squeeze" node in the network.
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#Squeeze
- *
- * @param node The ONNX node
- */
-// void OnnxParser::squeeze( onnx::NodeProto &node )
-// {
-//     String inputNodeName = node.input()[0];
-//     String outputNodeName = node.output()[0];
-//
-//     // Get the input shape
-//     TensorShape inputShape = _shapeMap[inputNodeName];
-//
-//     // Get the axes to squeeze
-//     Vector<SignedTensorIndex> axes;
-//     unsigned int numberOfInputs = node.input().size();
-//     if ( numberOfInputs == 1 )
-//     {
-//         for ( unsigned int i = 0; i < inputShape.size(); i++ )
-//         {
-//             if ( inputShape[i] == 1 )
-//             {
-//                 axes.append( i );
-//             }
-//         }
-//     }
-//     else if ( numberOfInputs == 2 )
-//     {
-//         String axisName = node.input()[1];
-//         if ( !_constantIntTensors.exists( axisName ) )
-//         {
-//             missingNodeError( axisName );
-//         }
-//         for ( int64_t axis : _constantIntTensors[axisName] )
-//         {
-//             axes.append( static_cast<int>( axis ) );
-//         }
-//     }
-//     else
-//     {
-//         unexpectedNumberOfInputs( node, numberOfInputs, 1, 2 );
-//     }
-//
-//     // Calculate the output shape
-//     TensorShape outputShape = Vector<unsigned int>( inputShape );
-//     for ( SignedTensorIndex signedAxis : axes )
-//     {
-//         TensorIndex axis = unsignIndex( inputShape.size(), signedAxis );
-//         if ( inputShape[axis] != 1 )
-//         {
-//             String errorMessage = Stringf( "Invalid axis found on Squeeze node '%s'. Expected "
-//                                            "dimension %d to be of size 1 but was size %d",
-//                                            inputNodeName.ascii(),
-//                                            axis,
-//                                            inputShape[axis] );
-//             throw std::logic_error(errorMessage.ascii() );
-//         }
-//         outputShape.eraseAt( axis );
-//     }
-//
-//     // Update the maps
-//     _shapeMap[outputNodeName] = outputShape;
-//     // _varMap[outputNodeName] = _varMap[inputNodeName];
-// }
+        if (nVariableInputs == 0) {
+            processConstantNode(node);
+            return;
+        }
+        if (nVariableInputs > 1) { error(node, "takes the output of the previous operator more than once"); }
 
-
-/**
- * @brief Processes a "unsqueeze" node in the network.
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#Unsqueeze
- *
- * @param node The ONNX node
- */
-// void OnnxParser::unsqueeze( onnx::NodeProto &node )
-// {
-//     String inputNodeName = node.input()[0];
-//     String outputNodeName = node.output()[0];
-//
-//     // Get the input shape
-//     TensorShape inputShape = _shapeMap[inputNodeName];
-//
-//     // Get the axes to unsqueeze
-//     String axisName = node.input()[1];
-//     if ( !_constantIntTensors.exists( axisName ) )
-//     {
-//         missingNodeError( axisName );
-//     }
-//     Vector<int64_t> axes = _constantIntTensors[axisName];
-//
-//     // Calculate a sorted list of unsigned indices
-//     unsigned int outputShapeSize = inputShape.size() + axes.size();
-//     Vector<TensorIndex> unsignedAxes;
-//     for ( int64_t index : axes )
-//     {
-//         SignedTensorIndex signedIndex = static_cast<int>( index );
-//         unsignedAxes.append( unsignIndex( outputShapeSize, signedIndex ) );
-//     }
-//     unsignedAxes.sort();
-//
-//     // Calculate the output shape
-//     TensorShape outputShape = Vector<unsigned int>( inputShape );
-//     for ( TensorIndex index : unsignedAxes )
-//     {
-//         outputShape.insertAt( index, 1 );
-//     }
-//
-//     // Update the maps
-//     _shapeMap[outputNodeName] = outputShape;
-//     // _varMap[outputNodeName] = _varMap[inputNodeName];
-// }
-
-/**
- * @brief Function to generate equations for a BatchNormalization
- * Implements https://github.com/onnx/onnx/blob/master/docs/Operators.md#batchnormalization.
- * @param node The ONNX node
- */
-// void OnnxParser::batchNormEquations( onnx::NodeProto &node, bool makeEquations )
-// {
-//     String outputNodeName = node.output()[0];
-//     String inputNodeName = node.input()[0];
-//
-//     TensorShape inputShape = _shapeMap[inputNodeName];
-//     assert( inputShape.size() >= 2 );
-//
-//     unsigned int batchSize = inputShape.get( 0 );
-//     unsigned int batchLength = tensorSize( inputShape ) / batchSize;
-//     unsigned int numberOfChannels = inputShape.get( 1 );
-//     unsigned int channelLength = batchLength / numberOfChannels;
-//
-//
-//     TensorShape outputShape = inputShape;
-//     _shapeMap[outputNodeName] = outputShape;
-//
-//     if ( !makeEquations )
-//         return;
-//
-//     // Get inputs
-//     double epsilon = getFloatAttribute( node, "epsilon", 1e-05 );
-//     std::string scalesName = node.input()[1];
-//     std::string biasesName = node.input()[2];
-//     std::string inputMeansName = node.input()[3];
-//     std::string inputVariancesName = node.input()[4];
-//     Vector<double> scales = _constantFloatTensors[scalesName];
-//     Vector<double> biases = _constantFloatTensors[biasesName];
-//     Vector<double> inputMeans = _constantFloatTensors[inputMeansName];
-//     Vector<double> inputVariances = _constantFloatTensors[inputVariancesName];
-//
-//     assert( scales.size() == numberOfChannels );
-//     assert( biases.size() == numberOfChannels );
-//     assert( inputMeans.size() == numberOfChannels );
-//     assert( inputVariances.size() == numberOfChannels );
-//
-//     // Get variables
-//     // Vector<Variable> inputVars = _varMap[inputNodeName];
-//     Vector<Variable> outputVars = makeNodeVariables( outputNodeName, false );
-//     assert( inputVars.size() == tensorSize( inputShape ) );
-//     assert( outputVars.size() == tensorSize( outputShape ) );
-//
-//     for ( unsigned int i = 0; i < inputVars.size(); i++ )
-//     {
-//         unsigned int channel = ( i % batchLength ) / channelLength;
-//         double scale = scales[channel];
-//         double bias = biases[channel];
-//         double inputMean = inputMeans[channel];
-//         double inputVariance = inputVariances[channel];
-//
-//         Equation e = Equation();
-//         e.addAddend( -1, outputVars[i] );
-//         e.addAddend( 1 / sqrt( inputVariance + epsilon ) * scale, inputVars[i] );
-//         e.setScalar( inputMean / sqrt( inputVariance + epsilon ) * scale - bias );
-//         _query.addEquation( e );
-//     }
-// }
-
-/**
- * @brief Function to generate equations for a MaxPool node.
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#MaxPool
- *
- * @param node ONNX node representing the MaxPool operation
- * @param makeEquations True if we need to create new variables and add new Relus
- */
-void OnnxParser::maxPoolEquations( onnx::NodeProto &node, bool makeEquations )
-{
-    String inputNodeName = node.input()[0];
-    String outputNodeName = node.output()[0];
-
-    TensorShape inputShape = _shapeMap[inputNodeName];
-    if ( inputShape.size() != 4 )
-    {
-        String errorMessage = Stringf(
-            "Currently Onnx '%s' is supported only for 4D inputs, but got %dD.",
-            node.op_type().c_str(),
-            inputShape.size() );
-        throw std::logic_error( errorMessage.ascii() );
+        processVariableNode(node);
+        // Other outputs (e.g. the mask of Dropout) are not supported, any use of them is an unknown input
+        current = node.output(0);
+        variables.insert(current);
     }
 
-    // NCHW
-    unsigned int inputH = inputShape[2];
-    unsigned int inputW = inputShape[3];
+    void Parser::processConstantNode(onnx::NodeProto const & node) {
+        std::string const & op = node.op_type();
+        auto const insert = [&](Constant constant) { constants.insert_or_assign(node.output(0), std::move(constant)); };
 
-    String autoPad = getStringAttribute( node, "auto_pad", "NOTSET" );
-    if ( autoPad != "NOTSET" && autoPad != "VALID" )
-        unimplementedAttributeError( node, "auto_pad" );
+        if (op == "Constant") {
+            if (auto const * attr = findAttribute(node, "value", onnx::AttributeProto_AttributeType_TENSOR)) {
+                insert(readTensor(attr->t()));
+            } else if (auto const * attrF =
+                           findAttribute(node, "value_float", onnx::AttributeProto_AttributeType_FLOAT)) {
+                insert({.shape = {}, .values = {toNetworkFloat(attrF->f())}});
+            } else if (auto const * attrI = findAttribute(node, "value_int", onnx::AttributeProto_AttributeType_INT)) {
+                insert({.shape = {}, .values = {static_cast<Float>(attrI->i())}});
+            } else if (auto const * attrIs =
+                           findAttribute(node, "value_ints", onnx::AttributeProto_AttributeType_INTS)) {
+                Vector<spexplain::Float> values;
+                for (std::int64_t val : attrIs->ints()) {
+                    values.push_back(val);
+                }
+                insert({.shape = {values.size()}, .values = std::move(values)});
+            } else {
+                error(node, "unsupported kind of value");
+            }
+            return;
+        }
 
-    int ceilMode = getIntAttribute( node, "ceil_mode", 0 );
-
-    Vector<unsigned int> defaultDilations = { 1, 1 };
-    Vector<unsigned int> dilations =
-        getNonNegativeIntsAttribute( node, "dilations", defaultDilations );
-    for ( auto d : dilations )
-        if ( d != 1 )
-            unimplementedAttributeError( node, "dilations" );
-
-    Vector<unsigned int> defaultKernel = { 1, 1 };
-    Vector<unsigned int> kernel = getNonNegativeIntsAttribute( node, "kernel_shape", defaultKernel );
-
-    Vector<unsigned int> defaultPads = { 0, 0, 0, 0 };
-    Vector<unsigned int> pads = getNonNegativeIntsAttribute( node, "pads", defaultPads );
-    if ( pads.size() != 4 )
-    {
-        String errorMessage = Stringf( "Unexpected padding length '%d' for Onnx '%s'.",
-                                       pads.size(),
-                                       node.op_type().c_str() );
-        throw std::logic_error( errorMessage.ascii() );
-    }
-
-    int storageOrder = getIntAttribute( node, "storage_order", 0 );
-    if ( storageOrder != 0 )
-        unimplementedAttributeError( node, "storage_order" );
-
-    Vector<unsigned int> defaultStrides = { 1, 1 };
-    Vector<unsigned int> strides = getNonNegativeIntsAttribute( node, "strides", defaultStrides );
-
-    int padH = static_cast<int>( pads[0] + pads[2] );
-    int padW = static_cast<int>( pads[1] + pads[3] );
-
-    float unroundedOutH =
-        ( static_cast<float>( inputH + padH - ( ( kernel[0] - 1 ) * dilations[0] + 1 ) ) /
-          static_cast<float>( strides[0] ) ) + 1.0f;
-    float unroundedOutW =
-        ( static_cast<float>( inputW + padW - ( ( kernel[1] - 1 ) * dilations[1] + 1 ) ) /
-          static_cast<float>( strides[1] ) ) + 1.0f;
-
-    TensorShape outputShape = inputShape;
-    outputShape[2] = static_cast<unsigned int>( ceilMode == 0 ? std::floor( unroundedOutH ) : std::ceil( unroundedOutH ) );
-    outputShape[3] = static_cast<unsigned int>( ceilMode == 0 ? std::floor( unroundedOutW ) : std::ceil( unroundedOutW ) );
-
-    _shapeMap[outputNodeName] = outputShape;
-    if ( !makeEquations || !_net )
-        return;
-
-    NetworkLayer::Shape layerInputShape = toLayerShape( inputShape, /*stripBatch=*/true );
-    MaxPoolLayer::Kernel k{ kernel[0], kernel[1] };
-    MaxPoolLayer::Strides s{ strides[0], strides[1] };
-    MaxPoolLayer::Padding p{ pads[0], pads[2], pads[1], pads[3] };
-    _net->addLayer( std::make_unique<MaxPoolLayer>( layerInputShape, k, s, p ) );
-}
-
-/**
- * @brief Function to generate equations for an AveragePool node.
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#AveragePool
- *
- * Average pooling is affine, so unlike MaxPool it needs no fresh variables and no disjunctions:
- * OpenSMTVerifier2 encodes it as one linear combination per output element.
- *
- * @param node ONNX node representing the AveragePool operation
- * @param makeEquations True if we need to create the corresponding layer
- */
-void OnnxParser::avgPoolEquations( onnx::NodeProto &node, bool makeEquations )
-{
-    String inputNodeName = node.input()[0];
-    String outputNodeName = node.output()[0];
-
-    TensorShape inputShape = _shapeMap[inputNodeName];
-    if ( inputShape.size() != 4 )
-    {
-        String errorMessage = Stringf(
-            "Currently Onnx '%s' is supported only for 4D inputs, but got %dD.",
-            node.op_type().c_str(),
-            inputShape.size() );
-        throw std::logic_error( errorMessage.ascii() );
-    }
-
-    // NCHW
-    unsigned int inputH = inputShape[2];
-    unsigned int inputW = inputShape[3];
-
-    String autoPad = getStringAttribute( node, "auto_pad", "NOTSET" );
-    if ( autoPad != "NOTSET" && autoPad != "VALID" )
-        unimplementedAttributeError( node, "auto_pad" );
-
-    int ceilMode = getIntAttribute( node, "ceil_mode", 0 );
-
-    Vector<unsigned int> defaultDilations = { 1, 1 };
-    Vector<unsigned int> dilations =
-        getNonNegativeIntsAttribute( node, "dilations", defaultDilations );
-    for ( auto d : dilations )
-        if ( d != 1 )
-            unimplementedAttributeError( node, "dilations" );
-
-    Vector<unsigned int> defaultKernel = { 1, 1 };
-    Vector<unsigned int> kernel = getNonNegativeIntsAttribute( node, "kernel_shape", defaultKernel );
-
-    Vector<unsigned int> defaultPads = { 0, 0, 0, 0 };
-    Vector<unsigned int> pads = getNonNegativeIntsAttribute( node, "pads", defaultPads );
-    if ( pads.size() != 4 )
-    {
-        String errorMessage = Stringf( "Unexpected padding length '%d' for Onnx '%s'.",
-                                       pads.size(),
-                                       node.op_type().c_str() );
-        throw std::logic_error( errorMessage.ascii() );
-    }
-
-    int countIncludePad = getIntAttribute( node, "count_include_pad", 0 );
-
-    Vector<unsigned int> defaultStrides = { 1, 1 };
-    Vector<unsigned int> strides = getNonNegativeIntsAttribute( node, "strides", defaultStrides );
-
-    int padH = static_cast<int>( pads[0] + pads[2] );
-    int padW = static_cast<int>( pads[1] + pads[3] );
-
-    float unroundedOutH =
-        ( static_cast<float>( inputH + padH - ( ( kernel[0] - 1 ) * dilations[0] + 1 ) ) /
-          static_cast<float>( strides[0] ) ) + 1.0f;
-    float unroundedOutW =
-        ( static_cast<float>( inputW + padW - ( ( kernel[1] - 1 ) * dilations[1] + 1 ) ) /
-          static_cast<float>( strides[1] ) ) + 1.0f;
-
-    TensorShape outputShape = inputShape;
-    outputShape[2] = static_cast<unsigned int>( ceilMode == 0 ? std::floor( unroundedOutH ) : std::ceil( unroundedOutH ) );
-    outputShape[3] = static_cast<unsigned int>( ceilMode == 0 ? std::floor( unroundedOutW ) : std::ceil( unroundedOutW ) );
-
-    _shapeMap[outputNodeName] = outputShape;
-    if ( !makeEquations || !_net )
-        return;
-
-    NetworkLayer::Shape layerInputShape = toLayerShape( inputShape, /*stripBatch=*/true );
-    AvgPoolLayer::Kernel k{ kernel[0], kernel[1] };
-    AvgPoolLayer::Strides s{ strides[0], strides[1] };
-    AvgPoolLayer::Padding p{ pads[0], pads[2], pads[1], pads[3] };
-    _net->addLayer(
-        std::make_unique<AvgPoolLayer>( layerInputShape, k, s, p, countIncludePad != 0 ) );
-}
-
-/**
- * @brief Function to generate equations corresponding to
- * a convolution operation.
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#Conv
- *
- * @param node ONNX node representing the operation
- * @param makeEquations True if we need to create new variables
- */
-// void OnnxParser::convEquations( onnx::NodeProto &node, [[maybe_unused]] bool makeEquations )
-// {
-//     String outputNodeName = node.output()[0];
-//
-//     // Get input shape information
-//     // First input should be variable tensor
-//     String inputNodeName = node.input()[0];
-//     TensorShape inputShape = _shapeMap[inputNodeName];
-//     [[maybe_unused]] unsigned int inputChannels = inputShape[1];
-//     unsigned int inputWidth = inputShape[2];
-//     unsigned int inputHeight = inputShape[3];
-//
-//     // Second input should be a weight matrix defining filters
-//     String filterNodeName = node.input()[1];
-//     TensorShape filterShape = _shapeMap[filterNodeName];
-//     unsigned int numberOfFilters = filterShape[0];
-//     unsigned int filterChannels = filterShape[1];
-//     unsigned int filterWidth = filterShape[2];
-//     unsigned int filterHeight = filterShape[3];
-//
-//     // The number of channels should match between input variable and filters
-//     assert( inputChannels == filterChannels );
-//
-//     // Extract convolution stride information
-//     Vector<unsigned int> defaultStrides = { 1, 1 };
-//     Vector<unsigned int> strides = getNonNegativeIntsAttribute( node, "strides", defaultStrides );
-//     unsigned int strideWidth = strides[0];
-//     unsigned int strideHeight = strides[1];
-//
-//     // Extract the padding information
-//     String defaultAutoPad = "NOTSET";
-//     String autoPad = getStringAttribute( node, "auto_pad", defaultAutoPad );
-//     unsigned int padLeft, padBottom, padRight, padTop;
-//     if ( autoPad == "NOTSET" )
-//     {
-//         Vector<unsigned int> defaultPads = { 0, 0, 0, 0 };
-//         Vector<unsigned int> pads = getNonNegativeIntsAttribute( node, "pads", defaultPads );
-//         padLeft = pads[0];
-//         padBottom = pads[1];
-//         padRight = pads[2];
-//         padTop = pads[3];
-//     }
-//     else if ( autoPad == "VALID" )
-//     {
-//         // I think this is the right thing to do the spec is very unclear.
-//         // See https://github.com/onnx/onnx/issues/3254 and
-//         // https://stackoverflow.com/questions/37674306/what-is-the-difference-between-same-and-valid-padding-in-tf-nn-max-pool-of-t
-//         // for details.
-//         padLeft = 0;
-//         padBottom = 0;
-//         padRight = 0;
-//         padTop = 0;
-//     }
-//     else if ( autoPad == "SAME_UPPER" || autoPad == "SAME_LOWER" )
-//     {
-//         bool padFrontPreferentially = autoPad == "SAME_LOWER";
-//
-//         Padding horizontalPadding =
-//             calculatePaddingNeeded( inputWidth, filterWidth, strideWidth, padFrontPreferentially );
-//         padLeft = horizontalPadding.padFront;
-//         padRight = horizontalPadding.padBack;
-//
-//         Padding verticalPadding = calculatePaddingNeeded(
-//             inputHeight, filterHeight, strideHeight, padFrontPreferentially );
-//         padBottom = verticalPadding.padFront;
-//         padTop = verticalPadding.padBack;
-//     }
-//     else
-//     {
-//         String errorMessage =
-//             Stringf( "Onnx '%s' operation has an unsupported value '%s' for attribute 'auto_pad'.",
-//                      node.op_type().c_str(),
-//                      autoPad.ascii() );
-//         throw std::logic_error( errorMessage.ascii() );
-//     }
-//
-//     // Extract the group information (not supported/used)
-//     int defaultGroup = 1;
-//     int group = getIntAttribute( node, "group", defaultGroup );
-//     if ( group != defaultGroup )
-//     {
-//         unimplementedAttributeError( node, "group" );
-//     }
-//
-//     // Extract the dilations information (not supported/used)
-//     Vector<unsigned int> defaultDilations = { 1, 1 };
-//     Vector<unsigned int> dilations =
-//         getNonNegativeIntsAttribute( node, "dilations", defaultDilations );
-//     for ( auto d : dilations )
-//     {
-//         if ( d != 1 )
-//         {
-//             unimplementedAttributeError( node, "dilations" );
-//         }
-//     }
-//
-//     // Compute output shape
-//     unsigned int outWidth = ( inputWidth - filterWidth + padLeft + padRight ) / strideWidth + 1;
-//     unsigned int outHeight = ( inputHeight - filterHeight + padBottom + padTop ) / strideHeight + 1;
-//     unsigned int outChannels = numberOfFilters;
-//     TensorShape outputShape = { inputShape[0], outChannels, outWidth, outHeight };
-//     _shapeMap[outputNodeName] = outputShape;
-//
-//     if ( !makeEquations )
-//         return;
-//
-//     // Generate equations
-//     Vector<Variable> inputVars = _varMap[inputNodeName];
-//     Vector<double> filter = _constantFloatTensors[filterNodeName];
-//     Vector<Variable> outputVars = makeNodeVariables( outputNodeName, false );
-//
-//     // The third input is optional and specifies a bias for each filter
-//     // Bias is 0 if third input is not given
-//     Vector<double> biases;
-//     TensorShape biasShape = { numberOfFilters };
-//     if ( node.input().size() == 3 )
-//     {
-//         String biasName = node.input()[2];
-//         biases = _constantFloatTensors[biasName];
-//     }
-//     else
-//     {
-//         for ( unsigned int i = 0; i < numberOfFilters; i++ )
-//         {
-//             biases.append( 0 );
-//         }
-//     }
-//
-//     // There is one equation for every output variable
-//     for ( TensorIndex i = 0; i < outWidth; i++ )
-//     {
-//         for ( TensorIndex j = 0; j < outHeight; j++ )
-//         {
-//             for ( TensorIndex k = 0; k < outChannels; k++ ) // Out_channel corresponds to filter
-//                 // number
-//             {
-//                 Equation e = Equation();
-//
-//                 // The equation convolves the filter with the specified input region
-//                 // Iterate over the filter
-//                 for ( TensorIndex di = 0; di < filterWidth; di++ )
-//                 {
-//                     for ( TensorIndex dj = 0; dj < filterHeight; dj++ )
-//                     {
-//                         for ( TensorIndex dk = 0; dk < filterChannels; dk++ )
-//                         {
-//                             TensorIndex wIndex = strideWidth * i + di - padLeft;
-//                             TensorIndex hIndex = strideHeight * j + dj - padBottom;
-//                             // No need for checking greater than 0 because unsigned ints wrap
-//                             // around.
-//                             if ( hIndex < inputHeight && wIndex < inputWidth )
-//                             {
-//                                 TensorIndices inputVarIndices = { 0, dk, wIndex, hIndex };
-//                                 Variable inputVar =
-//                                     tensorLookup( inputVars, inputShape, inputVarIndices );
-//                                 TensorIndices weightIndices = { k, dk, di, dj };
-//                                 double weight = tensorLookup( filter, filterShape, weightIndices );
-//                                 e.addAddend( weight, inputVar );
-//                             }
-//                         }
-//                     }
-//                 }
-//
-//                 // Add output variable
-//                 TensorIndices outputVarIndices = { 0, k, i, j };
-//                 Variable outputVar = tensorLookup( outputVars, outputShape, outputVarIndices );
-//                 e.addAddend( -1, outputVar );
-//                 e.setScalar( -biases[k] );
-//                 _query.addEquation( e );
-//             }
-//         }
-//     }
-// }
-
-// ---------------------------------------------------------------------------
-// Helpers: convert TensorShape (Vector<uint>) → NetworkLayer::Shape
-// ---------------------------------------------------------------------------
-static NetworkLayer::Shape toLayerShape( TensorShape const &ts, bool stripBatch = false )
-{
-    NetworkLayer::Shape s;
-    std::size_t start = ( stripBatch && ts.size() > 1 && ts[0] <= 1 ) ? 1 : 0;
-    for ( std::size_t i = start; i < static_cast<std::size_t>( ts.size() ); ++i )
-        s.push_back( static_cast<std::size_t>( ts[i] ) );
-    return s;
-}
-
-static NetworkLayer::Values toLayerValues( Vector<double> const &v )
-{
-    return NetworkLayer::Values( v.begin(), v.end() );
-}
-
-/**
- * @brief Build a CNNLayer from a Conv node and add it to _net (if set).
- * Shape tracking mirrors the original convEquations logic.
- */
-void OnnxParser::convEquations( onnx::NodeProto &node, bool makeEquations )
-{
-    String outputNodeName = node.output()[0];
-
-    // Input tensor
-    String inputNodeName = node.input()[0];
-    TensorShape inputShape = _shapeMap[inputNodeName]; // [1, inC, H, W]
-
-    unsigned int inputChannels = inputShape[1];
-    unsigned int inputHeight   = inputShape[2];
-    unsigned int inputWidth    = inputShape[3];
-
-    // Filter tensor
-    String filterNodeName = node.input()[1];
-    TensorShape filterShape = _shapeMap[filterNodeName]; // [outC, inC, kH, kW]
-
-    unsigned int numberOfFilters = filterShape[0];
-    unsigned int filterChannels  = filterShape[1];
-    unsigned int filterHeight    = filterShape[2];
-    unsigned int filterWidth     = filterShape[3];
-
-    assert( inputChannels == filterChannels );
-
-    // Strides
-    Vector<unsigned int> defaultStrides = { 1, 1 };
-    Vector<unsigned int> strides = getNonNegativeIntsAttribute( node, "strides", defaultStrides );
-    unsigned int strideH = strides[0];
-    unsigned int strideW = strides[1];
-
-    // Padding
-    unsigned int padTop = 0, padBottom = 0, padLeft = 0, padRight = 0;
-    String autoPad = getStringAttribute( node, "auto_pad", "NOTSET" );
-    if ( autoPad == "NOTSET" )
-    {
-        Vector<unsigned int> defaultPads = { 0, 0, 0, 0 };
-        Vector<unsigned int> pads = getNonNegativeIntsAttribute( node, "pads", defaultPads );
-        padTop    = pads[0];
-        padBottom = pads[1];
-        padLeft   = pads[2];
-        padRight  = pads[3];
-    }
-    else if ( autoPad == "VALID" )
-    {
-        /* all zeros */
-    }
-    else
-    {
-        unimplementedAttributeError( node, "auto_pad" );
-    }
-
-    // Output shape
-    unsigned int outH = ( inputHeight - filterHeight + padTop  + padBottom ) / strideH + 1;
-    unsigned int outW = ( inputWidth  - filterWidth  + padLeft + padRight  ) / strideW + 1;
-    TensorShape outputShape = { inputShape[0], numberOfFilters, outH, outW };
-    _shapeMap[outputNodeName] = outputShape;
-
-    if ( !makeEquations || !_net )
-        return;
-
-    // Build CNNLayer
-    Vector<double> filterVals = _constantFloatTensors[filterNodeName];
-
-    Vector<double> biasVals;
-    if ( node.input().size() == 3 )
-        biasVals = _constantFloatTensors[node.input()[2]];
-
-    NetworkLayer::Shape layerInShape  = toLayerShape( inputShape,  /*stripBatch=*/true );
-    NetworkLayer::Shape layerFltShape = toLayerShape( filterShape, /*stripBatch=*/false );
-
-    CNNLayer::Strides s{strideH, strideW};
-    CNNLayer::Padding p{padTop, padBottom, padLeft, padRight};
-
-    _net->addLayer( std::make_unique<CNNLayer>(
-        layerInShape,
-        layerFltShape,
-        toLayerValues( filterVals ),
-        toLayerValues( biasVals ),
-        s, p ) );
-}
-
-/**
- * @brief Build an FCLayer from a Gemm node and add it to _net (if set).
- */
-void OnnxParser::gemmEquations( onnx::NodeProto &node, bool makeEquations )
-{
-    String outputNodeName = node.output()[0];
-    String input1Name     = node.input()[0];   // activations [batch, K]
-    String input2Name     = node.input()[1];   // weight matrix
-    String biasName       = node.input()[2];   // bias [N]
-
-    TensorShape input1Shape = _shapeMap[input1Name];
-    TensorShape input2Shape = _shapeMap[input2Name];
-
-    assert( input1Shape.size() == 2 );
-    assert( input2Shape.size() == 2 );
-
-    int transA = getIntAttribute( node, "transA", 0 );
-    int transB = getIntAttribute( node, "transB", 0 );
-
-    // Shape of A after optional transpose
-    unsigned int M = transA ? input1Shape[1] : input1Shape[0];
-    unsigned int K = transA ? input1Shape[0] : input1Shape[1];
-
-    // Shape of B after optional transpose: [K, N]
-    unsigned int N = transB ? input2Shape[0] : input2Shape[1];
-    (void)M;
-    assert( K == (unsigned int)( transB ? input2Shape[1] : input2Shape[0] ) );
-
-    TensorShape outputShape = { input1Shape[0], N };
-    _shapeMap[outputNodeName] = outputShape;
-
-    if ( !makeEquations || !_net )
-        return;
-
-    double alpha = getFloatAttribute( node, "alpha", 1.0f );
-    double beta  = getFloatAttribute( node, "beta",  1.0f );
-
-    Vector<double> wRaw  = _constantFloatTensors[input2Name];
-    Vector<double> bRaw  = _constantFloatTensors[biasName];
-
-    // Convert weight matrix to our internal layout: weights[j * N + k]
-    // where j = input index, k = output index.
-    // ONNX: if transB=1, wRaw has layout [N, K]; if transB=0, layout [K, N].
-    NetworkLayer::Values weights( K * N );
-    for ( std::size_t k = 0; k < N; ++k )
-    {
-        for ( std::size_t j = 0; j < K; ++j )
-        {
-            double rawVal = transB ? wRaw[k * K + j]   // B layout [N, K]
-                                   : wRaw[j * N + k];  // B layout [K, N]
-            weights[j * N + k] = static_cast<Float>( alpha * rawVal );
+        Constant const & input = getConstant(node, 0);
+        if (op == "Identity") {
+            insert(input);
+        } else if (op == "Cast") {
+            auto const to = getInt(node, "to", onnx::TensorProto_DataType_FLOAT);
+            Constant result = input;
+            if (to == onnx::TensorProto_DataType_INT64 or to == onnx::TensorProto_DataType_INT32) {
+                for (Float & val : result.values) {
+                    val = std::trunc(val);
+                }
+            } else if (to != onnx::TensorProto_DataType_FLOAT and to != onnx::TensorProto_DataType_DOUBLE) {
+                error(node, "unsupported target type " + std::to_string(to));
+            }
+            insert(std::move(result));
+        } else if (op == "Reshape") {
+            insert({.shape = reshapedShape(node, input.shape, getConstant(node, 1)), .values = input.values});
+        } else if (op == "Flatten") {
+            insert({.shape = flattenedShape(node, input.shape), .values = input.values});
+        } else if (op == "Squeeze") {
+            insert({.shape = squeezedShape(node, input.shape), .values = input.values});
+        } else if (op == "Unsqueeze") {
+            insert({.shape = unsqueezedShape(node, input.shape), .values = input.values});
+        } else if (op == "Transpose") {
+            auto [shape, inputIndices] = transposed(node, input.shape);
+            Vector<spexplain::Float> values;
+            values.reserve(inputIndices.size());
+            for (std::size_t idx : inputIndices) {
+                values.push_back(input.values[idx]);
+            }
+            insert({.shape = std::move(shape), .values = std::move(values)});
+        } else {
+            error(node, "unsupported operator on constants");
         }
     }
 
-    NetworkLayer::Values biases( N );
-    for ( std::size_t i = 0; i < N; ++i )
-        biases[i] = static_cast<Float>( beta * bRaw[i] );
+    void Parser::processVariableNode(onnx::NodeProto const & node) {
+        std::string const & op = node.op_type();
 
-    NetworkLayer::Shape inShape  = toLayerShape( input1Shape, /*stripBatch=*/true );
-    NetworkLayer::Shape outShape = toLayerShape( outputShape, /*stripBatch=*/true );
+        // Only change the shape
+        if (op == "Identity") { return; }
+        if (op == "Dropout") {
+            if (hasInput(node, 2) and getConstant(node, 2).values.front() != 0) {
+                error(node, "unsupported training mode");
+            }
+            return;
+        }
+        if (op == "Reshape") {
+            if (variableInputIdx(node) != 0) { error(node, "unsupported variable shape"); }
+            currentShape = reshapedShape(node, currentShape, getConstant(node, 1));
+            return;
+        }
+        if (op == "Flatten") {
+            currentShape = flattenedShape(node, currentShape);
+            return;
+        }
+        if (op == "Squeeze") {
+            currentShape = squeezedShape(node, currentShape);
+            return;
+        }
+        if (op == "Unsqueeze") {
+            currentShape = unsqueezedShape(node, currentShape);
+            return;
+        }
 
-    _net->addLayer( std::make_unique<FCLayer>( inShape, outShape,
-                                               std::move( weights ), std::move( biases ) ) );
+        if (hasTrailingSigmoid) { error(node, "Sigmoid is supported only at the end of the network"); }
+
+        if (op == "Relu") {
+            layers.push_back(std::make_unique<ReLULayer>(sizeOf(currentShape)));
+        } else if (op == "Sigmoid") {
+            // Monotone: it does not change the classification, which is then by the sign of the output
+            hasTrailingSigmoid = true;
+        } else if (op == "Gemm") {
+            gemm(node);
+        } else if (op == "MatMul") {
+            matMul(node);
+        } else if (op == "Conv") {
+            conv(node);
+        } else if (op == "AveragePool") {
+            averagePool(node);
+        } else if (op == "MaxPool") {
+            maxPool(node);
+        } else if (op == "BatchNormalization") {
+            batchNormalization(node);
+        } else if (op == "Add" or op == "Sub" or op == "Mul" or op == "Div") {
+            elementwise(node);
+        } else if (op == "Transpose") {
+            auto [shape, inputIndices] = transposed(node, currentShape);
+            bool const isIdentity =
+                std::ranges::equal(inputIndices, std::views::iota(std::size_t{0}, inputIndices.size()));
+            if (not isIdentity) {
+                std::vector<Row> rows;
+                rows.reserve(inputIndices.size());
+                for (std::size_t idx : inputIndices) {
+                    rows.push_back({.indices = {idx}, .weights = {1}, .bias = 0});
+                }
+                addAffineLayer(std::move(rows), shape);
+            }
+            currentShape = std::move(shape);
+        } else {
+            error(node, "unsupported operator");
+        }
+    }
+
+    void Parser::addAffineLayer(std::vector<Row> rows, Shape outputShape) {
+        assert(rows.size() == sizeOf(outputShape));
+        layers.push_back(std::make_unique<AffineLayer>(sizeOf(currentShape), std::move(rows)));
+        currentShape = std::move(outputShape);
+    }
+
+    void Parser::gemm(onnx::NodeProto const & node) {
+        if (variableInputIdx(node) != 0) { error(node, "supported only with a variable first operand"); }
+        bool const transA = getInt(node, "transA", 0) != 0;
+        bool const transB = getInt(node, "transB", 0) != 0;
+        Float const alpha = getFloat(node, "alpha", 1);
+        Float const beta = getFloat(node, "beta", 1);
+
+        if (currentShape.size() != 2) { error(node, "the first operand is not a matrix"); }
+        std::size_t const m = transA ? currentShape[1] : currentShape[0];
+        std::size_t const k = transA ? currentShape[0] : currentShape[1];
+        if (m != 1) { error(node, "supported only for one sample at a time"); }
+
+        Constant const & b = getConstant(node, 1);
+        if (b.shape.size() != 2) { error(node, "the second operand is not a matrix"); }
+        std::size_t const n = transB ? b.shape[0] : b.shape[1];
+        if ((transB ? b.shape[1] : b.shape[0]) != k) {
+            error(node, "the operands " + toString(currentShape) + " and " + toString(b.shape) + " do not match");
+        }
+
+        std::vector<Float> bias(n, 0);
+        if (hasInput(node, 2)) {
+            Constant const & c = getConstant(node, 2);
+            if (c.values.size() != 1 and c.values.size() != n) { error(node, "cannot broadcast " + toString(c.shape)); }
+            for (std::size_t j = 0; j < n; ++j) {
+                bias[j] = beta * c.values[c.values.size() == 1 ? 0 : j];
+            }
+        }
+
+        std::vector<Row> rows(n);
+        for (std::size_t j = 0; j < n; ++j) {
+            auto & row = rows[j];
+            row.weights.reserve(k);
+            for (std::size_t i = 0; i < k; ++i) {
+                row.weights.push_back(toNetworkFloat(alpha * b.values[transB ? j * k + i : i * n + j]));
+            }
+            row.bias = toNetworkFloat(bias[j]);
+        }
+        addAffineLayer(std::move(rows), {1, n});
+    }
+
+    void Parser::matMul(onnx::NodeProto const & node) {
+        if (variableInputIdx(node) != 0) { error(node, "supported only with a variable first operand"); }
+        Constant const & b = getConstant(node, 1);
+        if (b.shape.size() != 2) { error(node, "supported only with a matrix as the second operand"); }
+        if (currentShape.empty() or currentShape.back() != b.shape[0]) {
+            error(node, "the operands " + toString(currentShape) + " and " + toString(b.shape) + " do not match");
+        }
+        std::size_t const k = b.shape[0];
+        std::size_t const n = b.shape[1];
+        // The product is applied to each of the vectors in the last dimension
+        std::size_t const nVectors = sizeOf(currentShape) / k;
+
+        std::vector<Row> rows(nVectors * n);
+        for (std::size_t v = 0; v < nVectors; ++v) {
+            for (std::size_t j = 0; j < n; ++j) {
+                auto & row = rows[v * n + j];
+                row.weights.reserve(k);
+                if (nVectors > 1) { row.indices.reserve(k); }
+                for (std::size_t i = 0; i < k; ++i) {
+                    if (nVectors > 1) { row.indices.push_back(v * k + i); }
+                    row.weights.push_back(toNetworkFloat(b.values[i * n + j]));
+                }
+                row.bias = 0;
+            }
+        }
+        Shape shape = currentShape;
+        shape.back() = n;
+        addAffineLayer(std::move(rows), std::move(shape));
+    }
+
+    void Parser::conv(onnx::NodeProto const & node) {
+        if (variableInputIdx(node) != 0) { error(node, "supported only with a variable input"); }
+        Shape const & shape = currentShape;
+        if (shape.size() != 4 or shape[0] != 1) { error(node, "supported only for inputs of shape [1,C,H,W]"); }
+        Constant const & weights = getConstant(node, 1);
+        if (weights.shape.size() != 4) { error(node, "supported only with weights of shape [M,C,kH,kW]"); }
+
+        std::size_t const channels = shape[1];
+        std::size_t const height = shape[2];
+        std::size_t const width = shape[3];
+        std::size_t const nFilters = weights.shape[0];
+        std::size_t const groupChannels = weights.shape[1];
+        std::size_t const kernelHeight = weights.shape[2];
+        std::size_t const kernelWidth = weights.shape[3];
+
+        std::int64_t const group = getInt(node, "group", 1);
+        if (group <= 0 or channels % group != 0 or nFilters % group != 0 or channels / group != groupChannels) {
+            error(node, "the groups do not match the channels");
+        }
+        std::size_t const groupFilters = nFilters / group;
+
+        auto const kernel = getSizes(node, "kernel_shape", {kernelHeight, kernelWidth});
+        if (kernel != std::vector<std::size_t>{kernelHeight, kernelWidth}) {
+            error(node, "the kernel shape does not match the weights");
+        }
+        auto const strides = getSizes(node, "strides", {1, 1});
+        auto const dilations = getSizes(node, "dilations", {1, 1});
+        std::string const autoPad = getString(node, "auto_pad", "NOTSET");
+        if (autoPad != "NOTSET" and autoPad != "VALID") { error(node, "unsupported auto_pad " + autoPad); }
+        auto const pads =
+            autoPad == "VALID" ? std::vector<std::size_t>{0, 0, 0, 0} : getSizes(node, "pads", {0, 0, 0, 0});
+        if (strides.size() != 2 or dilations.size() != 2 or pads.size() != 4) {
+            error(node, "unexpected sizes of the attributes");
+        }
+        if (std::ranges::find(strides, 0) != strides.end() or std::ranges::find(dilations, 0) != dilations.end()) {
+            error(node, "zero stride or dilation");
+        }
+
+        Vector<spexplain::Float> bias(nFilters, 0);
+        if (hasInput(node, 2)) {
+            Constant const & b = getConstant(node, 2);
+            if (b.values.size() != nFilters) { error(node, "the bias does not match the filters"); }
+            bias = b.values;
+        }
+
+        // pads: [height begin, width begin, height end, width end]
+        std::size_t const dilatedKernelHeight = (kernelHeight - 1) * dilations[0] + 1;
+        std::size_t const dilatedKernelWidth = (kernelWidth - 1) * dilations[1] + 1;
+        std::size_t const paddedHeight = height + pads[0] + pads[2];
+        std::size_t const paddedWidth = width + pads[1] + pads[3];
+        if (paddedHeight < dilatedKernelHeight or paddedWidth < dilatedKernelWidth) {
+            error(node, "the kernel is larger than the input");
+        }
+        std::size_t const outHeight = (paddedHeight - dilatedKernelHeight) / strides[0] + 1;
+        std::size_t const outWidth = (paddedWidth - dilatedKernelWidth) / strides[1] + 1;
+
+        std::vector<Row> rows;
+        rows.reserve(nFilters * outHeight * outWidth);
+        for (std::size_t f = 0; f < nFilters; ++f) {
+            std::size_t const firstChannel = f / groupFilters * groupChannels;
+            for (std::size_t oh = 0; oh < outHeight; ++oh) {
+                for (std::size_t ow = 0; ow < outWidth; ++ow) {
+                    Row row{.indices = {}, .weights = {}, .bias = toNetworkFloat(bias[f])};
+                    for (std::size_t gc = 0; gc < groupChannels; ++gc) {
+                        for (std::size_t kh = 0; kh < kernelHeight; ++kh) {
+                            for (std::size_t kw = 0; kw < kernelWidth; ++kw) {
+                                std::size_t const paddedH = oh * strides[0] + kh * dilations[0];
+                                std::size_t const paddedW = ow * strides[1] + kw * dilations[1];
+                                if (paddedH < pads[0] or paddedW < pads[1]) { continue; }
+                                std::size_t const h = paddedH - pads[0];
+                                std::size_t const w = paddedW - pads[1];
+                                if (h >= height or w >= width) { continue; }
+                                row.indices.push_back(((firstChannel + gc) * height + h) * width + w);
+                                row.weights.push_back(toNetworkFloat(
+                                    weights.values[((f * groupChannels + gc) * kernelHeight + kh) * kernelWidth + kw]));
+                            }
+                        }
+                    }
+                    rows.push_back(std::move(row));
+                }
+            }
+        }
+        addAffineLayer(std::move(rows), {1, nFilters, outHeight, outWidth});
+    }
+
+    void Parser::averagePool(onnx::NodeProto const & node) {
+        bool const countIncludePad = getInt(node, "count_include_pad", 0) != 0;
+        auto const kernel = getSizes(node, "kernel_shape", {});
+        auto [windows, shape] = poolWindows(node);
+
+        std::vector<Row> rows;
+        rows.reserve(windows.size());
+        for (auto & window : windows) {
+            // Without ceil_mode, the windows lie within the padded input: including the padding, the divisor is the
+            // kernel size
+            std::size_t const divisor = countIncludePad ? kernel[0] * kernel[1] : window.size();
+            Vector<Network::Float> weights(window.size(), toNetworkFloat(Float{1} / divisor));
+            rows.push_back({.indices = std::move(window), .weights = std::move(weights), .bias = 0});
+        }
+        addAffineLayer(std::move(rows), std::move(shape));
+    }
+
+    void Parser::maxPool(onnx::NodeProto const & node) {
+        if (node.output_size() > 1 and not node.output(1).empty()) { error(node, "unsupported output of indices"); }
+        auto [windows, shape] = poolWindows(node);
+        layers.push_back(std::make_unique<MaxPoolLayer>(sizeOf(currentShape), std::move(windows)));
+        currentShape = std::move(shape);
+    }
+
+    void Parser::batchNormalization(onnx::NodeProto const & node) {
+        if (variableInputIdx(node) != 0) { error(node, "supported only with a variable input"); }
+        if (getInt(node, "training_mode", 0) != 0) { error(node, "unsupported training mode"); }
+        for (int i = 1; i < node.output_size(); ++i) {
+            if (not node.output(i).empty()) { error(node, "unsupported running statistics outputs"); }
+        }
+        Shape const & shape = currentShape;
+        if (shape.size() < 2) { error(node, "the input has no channels"); }
+        std::size_t const channels = shape[1];
+        Float const epsilon = getFloat(node, "epsilon", 1e-5);
+        Constant const & scale = getConstant(node, 1);
+        Constant const & bias = getConstant(node, 2);
+        Constant const & mean = getConstant(node, 3);
+        Constant const & var = getConstant(node, 4);
+        for (Constant const * param : {&scale, &bias, &mean, &var}) {
+            if (param->values.size() != channels) { error(node, "the parameters do not match the channels"); }
+        }
+
+        std::size_t const channelSize = sizeOf(Shape(shape.begin() + 2, shape.end()));
+        std::vector<Row> rows;
+        rows.reserve(sizeOf(shape));
+        for (std::size_t idx = 0; idx < sizeOf(shape); ++idx) {
+            std::size_t const c = idx / channelSize % channels;
+            Float const weight = scale.values[c] / std::sqrt(var.values[c] + epsilon);
+            rows.push_back({.indices = {idx},
+                            .weights = {toNetworkFloat(weight)},
+                            .bias = toNetworkFloat(bias.values[c] - mean.values[c] * weight)});
+        }
+        addAffineLayer(std::move(rows), shape);
+    }
+
+    void Parser::elementwise(onnx::NodeProto const & node) {
+        std::string const & op = node.op_type();
+        int const varIdx = variableInputIdx(node);
+        Constant const & constant = getConstant(node, 1 - varIdx);
+        auto const constIndices = broadcastIndices(node, constant.shape);
+
+        std::vector<Row> rows;
+        rows.reserve(constIndices.size());
+        for (std::size_t idx = 0; idx < constIndices.size(); ++idx) {
+            Float const c = constant.values[constIndices[idx]];
+            Float weight = 1;
+            Float bias = 0;
+            if (op == "Add") {
+                bias = c;
+            } else if (op == "Sub") {
+                // x - c or c - x
+                weight = varIdx == 0 ? 1 : -1;
+                bias = varIdx == 0 ? -c : c;
+            } else if (op == "Mul") {
+                weight = c;
+            } else {
+                assert(op == "Div");
+                if (varIdx != 0) { error(node, "division by a variable is not linear"); }
+                if (c == 0) { error(node, "division by zero"); }
+                weight = 1 / c;
+            }
+            rows.push_back({.indices = {idx}, .weights = {toNetworkFloat(weight)}, .bias = toNetworkFloat(bias)});
+        }
+        addAffineLayer(std::move(rows), currentShape);
+    }
+} // namespace
+
+std::unique_ptr<Network> OnnxParser::parse(std::string_view filename) {
+    return Parser{filename}.parse();
 }
-
-/**
- * @brief Build an FCLayer from a MatMul node (no bias, no transpose flags).
- */
-void OnnxParser::matMulEquations( onnx::NodeProto &node, bool makeEquations )
-{
-    String outputName = node.output()[0];
-    String input1Name = node.input()[0];  // activations
-    String input2Name = node.input()[1];  // constant weight matrix
-
-    TensorShape input1Shape = _shapeMap[input1Name];
-    TensorShape input2Shape = _shapeMap[input2Name];
-
-    // Output shape
-    TensorShape outputShape;
-    for ( unsigned int i = 0; i < input1Shape.size() - 1; ++i )
-        outputShape.append( input1Shape[i] );
-    for ( unsigned int i = 1; i < input2Shape.size(); ++i )
-        outputShape.append( input2Shape[i] );
-    _shapeMap[outputName] = outputShape;
-
-    if ( !makeEquations || !_net )
-        return;
-
-    bool input1IsConst = isConstantNode( input1Name );
-    bool input2IsConst = isConstantNode( input2Name );
-
-    if ( !input1IsConst && !input2IsConst )
-        throw std::logic_error( "MatMul of two variable tensors is not supported" );
-    if ( input1IsConst && input2IsConst )
-        throw std::logic_error( "MatMul of two constant tensors not yet implemented" );
-
-    // Determine which is the constant weight matrix
-    String constName   = input1IsConst ? input1Name : input2Name;
-    TensorShape wShape = input1IsConst ? input1Shape : input2Shape;
-
-    unsigned int K = input1Shape.last();  // inner dim
-    unsigned int N = input2Shape.last();  // output dim
-
-    Vector<double> wRaw = _constantFloatTensors[constName];
-
-    // Build weights in our layout: weights[j * N + k]
-    // For MatMul the weight matrix has shape [K, N] regardless of which input is the constant.
-    NetworkLayer::Values weights( K * N );
-    for ( std::size_t j = 0; j < K; ++j )
-        for ( std::size_t k = 0; k < N; ++k )
-            weights[j * N + k] = static_cast<Float>( wRaw[j * N + k] );
-
-    NetworkLayer::Shape inShape  = toLayerShape( input1Shape, /*stripBatch=*/true );
-    NetworkLayer::Shape outShape = toLayerShape( outputShape, /*stripBatch=*/true );
-
-    _net->addLayer( std::make_unique<FCLayer>( inShape, outShape,
-                                               std::move( weights ), NetworkLayer::Values{} ) );
-}
-
-/**
- * @brief Build a ReLULayer from a Relu node and add it to _net (if set).
- */
-void OnnxParser::reluEquations( onnx::NodeProto &node, bool makeEquations )
-{
-    String outputName = node.output()[0];
-    String inputName  = node.input()[0];
-
-    TensorShape inputShape = _shapeMap[inputName];
-    _shapeMap[outputName]  = inputShape;
-
-    if ( !makeEquations || !_net )
-        return;
-
-    NetworkLayer::Shape shape = toLayerShape( inputShape, /*stripBatch=*/true );
-    _net->addLayer( std::make_unique<ReLULayer>( shape ) );
-}
-
-void OnnxParser::sigmoidEquations( onnx::NodeProto &node, bool makeEquations )
-{
-    String outputName = node.output()[0];
-    String inputName  = node.input()[0];
-
-    TensorShape inputShape = _shapeMap[inputName];
-    _shapeMap[outputName]  = inputShape;
-
-    if ( !makeEquations || !_net )
-        return;
-
-    NetworkLayer::Shape shape = toLayerShape( inputShape, /*stripBatch=*/true );
-    _net->addLayer( std::make_unique<SigmoidLayer>( shape ) );
-}
-
-/**
- * @brief Function to generate equations corresponding to
- * a GeMM (General Matrix Multiplication) operation.
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#Gemm
- *
- * @param node ONNX node representing the operation
- * @param makeEquations True if we need to create new variables
- */
-// void OnnxParser::gemmEquations( onnx::NodeProto &node, bool makeEquations )
-// {
-//     String outputNodeName = node.output()[0];
-//
-//     // Get inputs
-//     String input1NodeName = node.input()[0];
-//     String input2NodeName = node.input()[1];
-//     String biasNodeName = node.input()[2];
-//
-//     TensorShape input1Shape = _shapeMap[input1NodeName];
-//     TensorShape input2Shape = _shapeMap[input2NodeName];
-//     TensorShape biasShape = _shapeMap[biasNodeName];
-//
-//     assert( input1Shape.size() == 2 );
-//     assert( input2Shape.size() == 2 );
-//
-//     // Transpose first two inputs if needed,
-//     // and save scaling parameters alpha and beta if set.
-//     int transA = getIntAttribute( node, "transA", 0 );
-//     int transB = getIntAttribute( node, "transB", 0 );
-//
-//     Permutation reversePerm = { 1, 0 };
-//     TensorShape finalInput1Shape =
-//         transA != 0 ? transposeVector( input1Shape, reversePerm ) : input1Shape;
-//     TensorShape finalInput2Shape =
-//         transB != 0 ? transposeVector( input2Shape, reversePerm ) : input2Shape;
-//
-//     assert( finalInput1Shape[1] == finalInput2Shape[0] );
-//     TensorShape outputShape = { finalInput1Shape[0], finalInput2Shape[1] };
-//     _shapeMap[outputNodeName] = outputShape;
-//
-//     if ( !makeEquations )
-//         return;
-//
-//     double alpha = getFloatAttribute( node, "alpha", 1.0 );
-//     double beta = getFloatAttribute( node, "beta", 1.0 );
-//
-//     // Assume that first input is variables, second is Matrix for MatMul, and third is bias addition
-//     Vector<Variable> inputVariables = _varMap[input1NodeName];
-//     Vector<double> matrix = _constantFloatTensors[input2NodeName];
-//     Vector<double> biases = _constantFloatTensors[biasNodeName];
-//
-//
-//     for ( unsigned i = 0; i < matrix.size(); ++i )
-//     {
-//         matrix[i] *= alpha;
-//     }
-//     for ( unsigned i = 0; i < biases.size(); ++i )
-//     {
-//         biases[i] *= beta;
-//     }
-//
-//     [[maybe_unused]] FCLayer fcLayer( outputNodeName,
-//                                       input1NodeName,
-//                                       input2NodeName,
-//                                       biasNodeName,
-//                                       input1Shape,
-//                                       input2Shape,
-//                                       biasShape,
-//                                       matrix,
-//                                       biases,
-//                                       transA,
-//                                       transB );
-//
-//     std::cout << "Created a Fully Connected Layer\n";
-//
-//
-//
-//     // for ( TensorIndex i = 0; i < finalInput1Shape[0]; i++ )
-//     // {
-//     //     for ( TensorIndex j = 0; j < finalInput2Shape[1]; j++ )
-//     //     {
-//     //         Equation e = Equation();
-//     //         for ( TensorIndex k = 0; k < finalInput1Shape[1]; k++ )
-//     //         {
-//     //             double coefficient = alpha * tensorLookup( matrix, finalInput2Shape, { k, j } );
-//     //             Variable inputVariable = tensorLookup( inputVariables, finalInput1Shape, { i, k } );
-//     //             e.addAddend( coefficient, inputVariable );
-//     //         }
-//     //         // Set the bias
-//     //         TensorIndices biasIndices = broadcastIndex( biasShape, outputShape, { i, j } );
-//     //         double bias = beta * tensorLookup( biases, biasShape, biasIndices );
-//     //         e.setScalar( -bias );
-//     //
-//     //         // Put output variable as the last addend
-//     //         Variable outputVariable = tensorLookup( outputVariables, outputShape, { i, j } );
-//     //         e.addAddend( -1, outputVariable );
-//     //         _query.addEquation( e );
-//     //     }
-//     // }
-// }
-
-/**
- * @brief Function to generate equations corresponding to pointwise Relu
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#Relu
- *
- * @param node ONNX node representing the Relu operation
- * @param makeEquations True if we need to create new variables and add new Relus
- */
-// void OnnxParser::reluEquations( onnx::NodeProto &node, bool makeEquations )
-// {
-//     String outputNodeName = node.output()[0];
-//     String inputNodeName = node.input()[0];
-//
-//     _shapeMap[outputNodeName] = _shapeMap[inputNodeName];
-//     if ( !makeEquations )
-//         return;
-//
-//     // Get variables
-//     Vector<Variable> inputVars = _varMap[inputNodeName];
-//     Vector<Variable> outputVars = makeNodeVariables( outputNodeName, false );
-//     assert( inputVars.size() == outputVars.size() );
-//
-//     // Generate equations
-//     // TODO: Change this part for SMT Encoding!
-//     std::cout << "encoding ReLU\n";
-//     // for ( PackedTensorIndices i = 0; i < inputVars.size(); i++ )
-//     // {
-//     //     int inputVar = inputVars[i];
-//     //     int outputVar = outputVars[i];
-//     //     _query.addRelu( inputVar, outputVar );
-//     // }
-// }
-
-
-/**
- * @brief Function to generate equations corresponding to addition (and subtraction)
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#Add (with args 1.0, 1.0)
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#Sub (with args 1.0, -1.0)
- *
- * @param node ONNX node representing the Add operation
- * @param makeEquations True if we need to create new variables and write Marabou equations
- */
-// void OnnxParser::scaleAndAddEquations( onnx::NodeProto &node,
-//                                        bool makeEquations,
-//                                        double coefficient1,
-//                                        double coefficient2 )
-// {
-//     String outputName = node.output()[0];
-//     String input1Name = node.input()[0];
-//     String input2Name = node.input()[1];
-//
-//     // Get the broadcasted shape
-//     TensorShape input1Shape = _shapeMap[input1Name];
-//     TensorShape input2Shape = _shapeMap[input2Name];
-//
-//     TensorShape outputShape = getMultidirectionalBroadcastShape( input1Shape, input2Shape );
-//     _shapeMap[outputName] = outputShape;
-//
-//     if ( !makeEquations )
-//         return;
-//
-//     // Decide which inputs are variables and which are constants
-//     bool input1IsConstant = isConstantNode( input1Name );
-//     bool input2IsConstant = isConstantNode( input2Name );
-//
-//     // TODO: Change this part for SMT Encoding!
-//     std::cout << "Encoding addition/subtraction\n";
-//
-//     // // If both inputs to add are constant, then the output is constant too.
-//     // // No new variables are needed, we could just store the output.
-//     // if ( input1IsConstant && input2IsConstant )
-//     // {
-//     //     String errorMessage =
-//     //         "Addition of constant tensors not yet supported for command-line Onnx files";
-//     //     throw std::logic_error( errorMessage.ascii() );
-//     // }
-//     //
-//     // // If both inputs are variables, then we need a new variable to represent
-//     // // the sum of the two variables
-//     // if ( !input1IsConstant && !input2IsConstant )
-//     // {
-//     //     Vector<Variable> outputVariables = makeNodeVariables( outputName, false );
-//     //     Vector<Variable> input1Variables = _varMap[input1Name];
-//     //     Vector<Variable> input2Variables = _varMap[input2Name];
-//     //     if ( input1Variables.size() != input2Variables.size() ||
-//     //          input2Variables.size() != outputVariables.size() )
-//     //     {
-//     //         String errorMessage = "Broadcast support for addition of two non-constant nodes not "
-//     //                               "yet supported for command-line ONNX files";
-//     //         throw std::logic_error( errorMessage.ascii() );
-//     //     }
-//     //
-//     //     for ( PackedTensorIndices i = 0; i < input1Variables.size(); i++ )
-//     //     {
-//     //         Equation e = Equation();
-//     //         e.addAddend( coefficient1, input1Variables[i] );
-//     //         e.addAddend( coefficient2, input2Variables[i] );
-//     //         e.addAddend( -1, outputVariables[i] );
-//     //         e.setScalar( 0.0 );
-//     //         _query.addEquation( e );
-//     //     }
-//         // return;
-//     // }
-//
-//     // Otherwise, we are adding constants to variables.
-//     // We don't need new equations or new variables if the input variable is
-//     // the output of a linear equation. Instead, we can just edit the scalar
-//     // term of the existing linear equation. However, if the input variables
-//     // are not outputs of linear equations (input variables or outputs of
-//     // activation functions) then we will need new equations.
-//     // String constantName = input1IsConstant ? input1Name : input2Name;
-//     // String variableName = input1IsConstant ? input2Name : input1Name;
-//     // TensorShape inputConstantsShape = input1IsConstant ? input1Shape : input2Shape;
-//     // TensorShape inputVariablesShape = input1IsConstant ? input2Shape : input1Shape;
-//     // Vector<double> inputConstants = _constantFloatTensors[constantName];
-//     // Vector<Variable> inputVariables = _varMap[variableName];
-//     // double constantCoefficient = input1IsConstant ? coefficient1 : coefficient2;
-//     // double variableCoefficient = input1IsConstant ? coefficient2 : coefficient1;
-//     //
-//     // // Adjust equations to incorporate the constant addition
-//     // unsigned int numberOfEquationsChanged = 0;
-//     // unsigned int numberOfOutputVariables = tensorSize( outputShape );
-//     // for ( PackedTensorIndices i = 0; i < numberOfOutputVariables; i++ )
-//     // {
-//     //     TensorIndices outputIndices = unpackIndex( outputShape, i );
-//     //
-//     //     TensorIndices inputVariableIndices =
-//     //         broadcastIndex( inputVariablesShape, outputShape, outputIndices );
-//     //     Variable inputVariable =
-//     //         tensorLookup( inputVariables, inputVariablesShape, inputVariableIndices );
-//     //
-//     //     Equation *equation = _query.findEquationWithOutputVariable( inputVariable );
-//     //     if ( equation )
-//     //     {
-//     //         TensorIndices inputConstantIndices =
-//     //             broadcastIndex( inputConstantsShape, outputShape, outputIndices );
-//     //         double inputConstant =
-//     //             tensorLookup( inputConstants, inputConstantsShape, inputConstantIndices );
-//     //
-//     //         double currentVariableCoefficient = equation->getCoefficient( inputVariable );
-//     //         equation->setCoefficient( inputVariable,
-//     //                                   variableCoefficient * currentVariableCoefficient );
-//     //         equation->setScalar( equation->_scalar - constantCoefficient * inputConstant );
-//     //
-//     //         numberOfEquationsChanged += 1;
-//     //     }
-//     // }
-//     //
-//     // if ( numberOfEquationsChanged == inputVariables.size() )
-//     // {
-//     //     // If we changed one equation for every input variable, then
-//     //     // we don't need any new equations
-//     //     _varMap[outputName] = inputVariables;
-//     // }
-//     // else
-//     // {
-//     //     // Otherwise, assert no equations were changed,
-//     //     // and we need to create new equations
-//     //     assert( numberOfEquationsChanged == 0 );
-//     //     Vector<Variable> outputVariables = makeNodeVariables( outputName, false );
-//     //     for ( PackedTensorIndices i = 0; i < outputVariables.size(); i++ )
-//     //     {
-//     //         Equation e = Equation();
-//     //         e.addAddend( variableCoefficient, inputVariables[i] );
-//     //         e.addAddend( -1, outputVariables[i] );
-//     //         e.setScalar( -constantCoefficient * inputConstants[i] );
-//     //         _query.addEquation( e );
-//     //     }
-//     // }
-// }
-
-/**
- * @brief Function to generate equations corresponding to matrix multiplication.
- * Implements https://github.com/onnx/onnx/blob/main/docs/Operators.md#MatMul
- *
- * @param node ONNX node representing the MatMul operation
- * @param makeEquations True if we need to create new variables and write Marabou equations
- */
-// void OnnxParser::matMulEquations( onnx::NodeProto &node, bool makeEquations )
-// {
-//     String nodeName = node.output()[0];
-//
-//     // Get inputs
-//     String input1Name = node.input()[0];
-//     String input2Name = node.input()[1];
-//     TensorShape input1Shape = _shapeMap[input1Name];
-//     TensorShape input2Shape = _shapeMap[input2Name];
-//
-//     assert( input1Shape.last() == input2Shape.first() );
-//     assert( input1Shape.size() <= 2 );
-//     assert( input2Shape.size() <= 2 );
-//
-//     // Calculate the output shape
-//     TensorShape outputShape;
-//     for ( unsigned int i = 0; i < input1Shape.size() - 1; i++ )
-//     {
-//         outputShape.append( input1Shape[i] );
-//     }
-//     for ( unsigned int i = 1; i < input2Shape.size(); i++ )
-//     {
-//         outputShape.append( input2Shape[i] );
-//     }
-//
-//     _shapeMap.insert( nodeName, outputShape );
-//     if ( !makeEquations )
-//         return;
-//
-//     // Assume that at exactly one input is a constant as
-//     // we cannot represent variable products with linear equations.
-//     bool input1IsConstant = isConstantNode( input1Name );
-//     bool input2IsConstant = isConstantNode( input2Name );
-//
-//     // If both inputs are constant, than the output is constant as well, and we don't need new
-//     // variables or equations
-//     if ( input1IsConstant && input2IsConstant )
-//     {
-//         String errorMessage = "Matrix multiplication of constant tensors not yet implemented for "
-//                               "command-line Onnx files";
-//         throw std::logic_error( errorMessage.ascii() );
-//     }
-//
-//     if ( !input1IsConstant && !input2IsConstant )
-//     {
-//         String errorMessage = "Matrix multiplication of variable tensors is not supported";
-//         throw std::logic_error( errorMessage.ascii() );
-//     }
-//
-//     String constantName = input1IsConstant ? input1Name : input2Name;
-//     TensorShape constantShape = input1IsConstant ? input1Shape : input2Shape;
-//     Vector<double> constants = _constantFloatTensors[constantName];
-//
-//     String variableName = input1IsConstant ? input2Name : input1Name;
-//     Vector<Variable> variables = _varMap[variableName];
-//
-//     // Create new variables
-//     Vector<Variable> outputVariables = makeNodeVariables( nodeName, false );
-//
-//     // Pad the output if needed (matrix-matrix multiplication)
-//     if ( outputShape.size() == 1 && input2Shape.size() > 1 )
-//     {
-//         outputShape.insertHead( 1 );
-//     }
-//
-//     unsigned int d1 = input1Shape.size() == 1 ? 1 : input1Shape.first();
-//     unsigned int d2 = input1Shape.last();
-//     unsigned int d3 = input2Shape.last();
-//
-//     // Generate equations
-//     // TODO: Change this part for SMT Encoding!
-//         std::cout << "Encoding Matrix Multiplication\n";
-//     // for ( TensorIndex i = 0; i < d1; i++ )
-//     // {
-//     //     // Differentiate between matrix-vector multiplication
-//     //     // and matrix-matrix multiplication
-//     //     if ( input2Shape.size() == 2 )
-//     //     {
-//     //         for ( TensorIndex j = 0; j < d3; j++ )
-//     //         {
-//     //             Equation e;
-//     //             for ( TensorIndex k = 0; k < d2; k++ )
-//     //             {
-//     //                 double constant;
-//     //                 Variable variable;
-//     //                 if ( input1IsConstant )
-//     //                 {
-//     //                     constant = tensorLookup( constants, { d1, d2 }, { i, k } );
-//     //                     variable = tensorLookup( variables, { d2, d3 }, { k, j } );
-//     //                 }
-//     //                 else
-//     //                 {
-//     //                     constant = tensorLookup( constants, { d2, d3 }, { k, j } );
-//     //                     variable = tensorLookup( variables, { d1, d2 }, { i, k } );
-//     //                 }
-//     //                 e.addAddend( constant, variable );
-//     //             }
-//     //
-//     //             // Put output variable as the last addend
-//     //             Variable outputVariable = tensorLookup( outputVariables, outputShape, { i, j } );
-//     //             e.addAddend( -1, outputVariable );
-//     //             e.setScalar( 0.0 );
-//     //             _query.addEquation( e );
-//     //         }
-//     //     }
-//     //     else
-//     //     {
-//     //         Equation e;
-//     //         for ( TensorIndex k = 0; k < d2; k++ )
-//     //         {
-//     //             double constant;
-//     //             Variable variable;
-//     //             if ( input1IsConstant )
-//     //             {
-//     //                 constant = tensorLookup( constants, { d1, d2 }, { i, k } );
-//     //                 variable = variables[k];
-//     //             }
-//     //             else
-//     //             {
-//     //                 constant = constants[k];
-//     //                 variable = tensorLookup( variables, { d1, d2 }, { i, k } );
-//     //             }
-//     //             e.addAddend( constant, variable );
-//     //         }
-//     //
-//     //         // Put output variable as the last addend last
-//     //         Variable outputVariable = outputVariables[i];
-//     //         e.addAddend( -1, outputVariable );
-//     //         e.setScalar( 0.0 );
-//     //         _query.addEquation( e );
-//     //     }
-//     // }
-// }
-
-}
-
+} // namespace spexplain

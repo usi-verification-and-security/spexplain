@@ -78,6 +78,62 @@ if (ENABLE_MARABOU)
     add_definitions(-DMARABOU)
 endif()
 
+# Protobuf, to load ONNX models
+if (ENABLE_MARABOU)
+    # Marabou links its own protobuf and the ONNX protocol code generated with it, which must be reused: two versions
+    # cannot be linked together
+    file(GLOB MARABOU_PROTOBUF_INCLUDE_DIR "${marabou_SOURCE_DIR}/tools/protobuf-*/installed/include")
+    if (NOT MARABOU_PROTOBUF_INCLUDE_DIR)
+        message(FATAL_ERROR "Could not find the protobuf of Marabou")
+    endif()
+else()
+    # AUTO: the system protobuf if there is one, otherwise built from source
+    # ON: always built from source
+    # OFF: only the system protobuf
+    set(FETCH_PROTOBUF AUTO CACHE STRING "Build protobuf from source: AUTO, ON or OFF")
+    set_property(CACHE FETCH_PROTOBUF PROPERTY STRINGS AUTO ON OFF)
+
+    if (NOT FETCH_PROTOBUF STREQUAL "ON")
+        # Protobuf >= 22 ships a config package (and depends on abseil), older ones only the find module
+        find_package(protobuf CONFIG QUIET)
+        if (NOT protobuf_FOUND)
+            find_package(Protobuf MODULE QUIET)
+        endif()
+    endif()
+
+    if (protobuf_FOUND OR Protobuf_FOUND)
+        message("Using the system protobuf")
+    elseif (FETCH_PROTOBUF STREQUAL "OFF")
+        message(FATAL_ERROR "Could not find protobuf (use -DCMAKE_PREFIX_PATH=<prefix>), and FETCH_PROTOBUF=OFF")
+    else()
+        # The last release that does not depend on abseil
+        FetchContent_Declare(
+            protobuf
+            GIT_REPOSITORY https://github.com/protocolbuffers/protobuf.git
+            GIT_TAG v3.21.12
+            GIT_SHALLOW true
+            GIT_PROGRESS true
+        )
+        set(protobuf_BUILD_TESTS OFF CACHE INTERNAL "")
+        set(protobuf_BUILD_EXAMPLES OFF CACHE INTERNAL "")
+        set(protobuf_INSTALL OFF CACHE INTERNAL "")
+        set(protobuf_BUILD_SHARED_LIBS OFF CACHE INTERNAL "")
+        set(protobuf_WITH_ZLIB OFF CACHE INTERNAL "")
+        set(protobuf_BUILD_PROTOC_BINARIES ON CACHE INTERNAL "")
+        message("Getting protobuf...")
+        FetchContent_MakeAvailable(protobuf)
+        message("protobuf downloaded")
+    endif()
+
+    if (TARGET protobuf::protoc)
+        set(PROTOC_EXECUTABLE $<TARGET_FILE:protobuf::protoc>)
+    elseif (Protobuf_PROTOC_EXECUTABLE)
+        set(PROTOC_EXECUTABLE ${Protobuf_PROTOC_EXECUTABLE})
+    else()
+        message(FATAL_ERROR "Could not find protoc of the protobuf")
+    endif()
+endif()
+
 set(SOURCE_DIR "${PROJECT_SOURCE_DIR}/src")
 
 include_directories(${SOURCE_DIR})

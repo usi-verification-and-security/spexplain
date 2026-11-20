@@ -57,7 +57,11 @@ public:
 
     class Dataset;
 
+    // By the file extension: .onnx, otherwise .nnet
+    static std::unique_ptr<Network> fromFile(std::string_view filename);
     static std::unique_ptr<Network> fromNNetFile(std::string_view filename);
+    // Implemented in OnnxParser.cpp
+    static std::unique_ptr<Network> fromONNXFile(std::string_view filename);
 
     Network(Vector<spexplain::Float> inputMinimums, Vector<spexplain::Float> inputMaximums, Layers);
 

@@ -27,6 +27,7 @@ using namespace opensmt;
 // cf. spexplain::Network::Float)
 using spexplain::AffineLayer;
 using spexplain::decimalFloatToRational;
+using spexplain::MaxPoolLayer;
 using spexplain::Overloaded;
 using spexplain::ReLULayer;
 
@@ -413,6 +414,28 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
         previousLayerTerms = std::move(currentLayerTerms);
         pendingAffineLayerPtr = nullptr;
     };
+    // The maximum of a window as nested if-then-else terms (no auxiliary variables that could appear in explanations)
+    auto makeMaxF = [this](std::vector<PTRef> const & previousLayerRefs, MaxPoolLayer::Window const & window) {
+        PTRef max = previousLayerRefs.at(window.front());
+        for (std::size_t idx : window | std::views::drop(1)) {
+            PTRef const ref = previousLayerRefs.at(idx);
+            max = logic->mkIte(logic->mkGeq(max, ref), max, ref);
+        }
+        return max;
+    };
+    auto applyMaxPoolLayerF = [&](MaxPoolLayer const & maxPoolLayer) {
+        applyPendingAffineLayerF();
+        std::size_t const layerSize = maxPoolLayer.outputSize();
+        std::vector<PTRef> currentLayerVars;
+        std::vector<PTRef> currentLayerTerms;
+        for (NodeIndex node = 0u; node < layerSize; ++node) {
+            auto const & window = maxPoolLayer.getWindow(node);
+            if (encodeNeuronVars) { currentLayerVars.push_back(makeMaxF(previousLayerVars, window)); }
+            if (storeNeuronTerms) { currentLayerTerms.push_back(makeMaxF(previousLayerTerms, window)); }
+        }
+        if (encodeNeuronVars) { previousLayerVars = std::move(currentLayerVars); }
+        if (storeNeuronTerms) { previousLayerTerms = std::move(currentLayerTerms); }
+    };
 
     // Create representation for each neuron in hidden layers, from input to output layers
     std::size_t const nHiddenLayers = network.nHiddenLayers();
@@ -476,6 +499,7 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
                 pendingAffineLayerPtr = &affineLayer;
             },
             applyReLULayerF,
+            applyMaxPoolLayerF,
         });
     }
     assert(layer == nHiddenLayers);

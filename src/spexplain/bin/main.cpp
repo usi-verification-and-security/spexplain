@@ -527,7 +527,7 @@ int mainExplain(int argc, char * argv[], int i, int nArgs) {
     }
 
     std::string_view const nnModelFn = argv[++i];
-    auto networkPtr = spexplain::Network::fromNNetFile(nnModelFn);
+    auto networkPtr = spexplain::Network::fromFile(nnModelFn);
     assert(networkPtr);
 
     std::string_view const datasetFn = argv[++i];
@@ -560,7 +560,7 @@ int mainDumpPsi(int argc, char * argv[], int i, [[maybe_unused]] int nArgs) {
     assert(nArgs >= 1);
 
     std::string_view const nnModelFn = argv[++i];
-    auto networkPtr = spexplain::Network::fromNNetFile(nnModelFn);
+    auto networkPtr = spexplain::Network::fromFile(nnModelFn);
     assert(networkPtr);
 
     spexplain::Framework::Config config;
