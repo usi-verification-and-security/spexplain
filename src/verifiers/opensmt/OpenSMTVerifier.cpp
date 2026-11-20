@@ -150,6 +150,8 @@ private:
     std::vector<std::vector<PTRef>> neuronTerms;
     std::vector<PTRef> outputVarsOrTerms;
     std::vector<std::size_t> layerSizes;
+    // Whether the inputs of the next neurons may contain if-then-else terms of an encoded max-pool layer
+    bool maxPoolEncoded = false;
 
     std::unordered_map<PTRef, NodeIndex, PTRefHash> inputVarsMap;
     std::unordered_map<PTRef, std::pair<LayerIndex, NodeIndex>, PTRefHash> neuronVarsMap;
@@ -435,6 +437,7 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
         }
         if (encodeNeuronVars) { previousLayerVars = std::move(currentLayerVars); }
         if (storeNeuronTerms) { previousLayerTerms = std::move(currentLayerTerms); }
+        maxPoolEncoded = true;
     };
 
     // Create representation for each neuron in hidden layers, from input to output layers
@@ -641,11 +644,24 @@ PTRef OpenSMTVerifier::OpenSMTImpl::encodeNeuron(LayerIndex layer, NodeIndex nod
     }
 
     if (auto optGuidedActivation = verifier.getGuidedNeuronActivation(layer, node)) {
+        PTRef guidance;
         if (*optGuidedActivation) {
-            addGuidance(encodeNeuronVars and encodeReluLowerBounds ? activeLeq : activeCond);
+            guidance = encodeNeuronVars and encodeReluLowerBounds ? activeLeq : activeCond;
         } else {
-            addGuidance(encodeNeuronVars and encodeReluLowerBounds ? inactiveLeq : inactiveCond);
+            guidance = encodeNeuronVars and encodeReluLowerBounds ? inactiveLeq : inactiveCond;
         }
+        // The condition is not present in the assertions literally if it is only a part of the neuron term (without
+        // the neuron variables) or if it contains if-then-else terms (of the max-pool layers or of the neuron terms),
+        // which OpenSMT rewrites. A decision preference of a term that is not asserted crashes OpenSMT with
+        // interpolation (partition index -1 in MainSolver::giveToSolver), so a fresh Boolean variable equivalent to
+        // the condition is guided instead.
+        //+ guide the condition directly once OpenSMT supports such decision preferences
+        if (not encodeNeuronVars or maxPoolEncoded or (storeNeuronTerms and layer > 1)) {
+            PTRef guidanceVar = logic->mkBoolVar(neuronVarName(layer, node, "g").c_str());
+            addTerm(logic->mkEq(guidanceVar, guidance));
+            guidance = guidanceVar;
+        }
+        addGuidance(guidance);
     }
 
     if (not storeNeuronTerms) { return PTRef_Undef; }
@@ -855,6 +871,7 @@ void OpenSMTVerifier::OpenSMTImpl::resetSampleModel() {
     fixedNeuronVarDefinitionsMap.clear();
     outputVarsMap.clear();
     neuronTerms.clear();
+    maxPoolEncoded = false;
 
     scopeConstraints.clear();
 
