@@ -94,6 +94,14 @@ MarabouVerifier::MarabouVerifier() : pimpl{std::make_unique<MarabouImpl>()} {}
 
 MarabouVerifier::~MarabouVerifier() {}
 
+void MarabouVerifier::initImpl(spexplain::Network const & nw) {
+    if (not nw.isFullyConnected()) {
+        throw std::invalid_argument{"Marabou verifier supports only fully connected networks"};
+    }
+
+    Verifier::initImpl(nw);
+}
+
 void MarabouVerifier::assertSampleModel() {
     pimpl->assertSampleModel(getNetwork());
 }
@@ -221,9 +229,7 @@ void QueryIncrementalWrapper::setHardInputUpperBound(VarIndex var, Float val) {
 }
 
 std::unique_ptr<QueryIncrementalWrapper> QueryIncrementalWrapper::fromNNet(spexplain::Network const & network) {
-    if (not network.isFullyConnected()) {
-        throw std::invalid_argument{"Marabou verifier supports only fully connected networks"};
-    }
+    assert(network.isFullyConnected());
 
     auto queryWrapper = std::make_unique<QueryIncrementalWrapper>();
     assert(network.nLayers() >= 2);

@@ -28,6 +28,8 @@ public:
     void printSmtLib2Query(std::ostream &) const override;
 
 protected:
+    void initImpl(spexplain::Network const &) override;
+
     void addUpperBoundImpl(LayerIndex layer, NodeIndex var, Float value, bool strict = false,
                            bool explanationTerm = false) override;
     void addLowerBoundImpl(LayerIndex layer, NodeIndex var, Float value, bool strict = false,
