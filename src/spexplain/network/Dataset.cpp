@@ -16,7 +16,22 @@
 
 namespace spexplain {
 Network::Dataset::Dataset(Network const & network, std::string_view fileName)
-    : Dataset(network.nInputs(), network.nClasses(), fileName) {}
+    : Dataset(network.nInputs(), network.nClasses(), fileName) {
+    // Otherwise, the sample would be outside the encoded network and anything would follow from it
+    for (std::size_t sampleIdx = 0; sampleIdx < samples.size(); ++sampleIdx) {
+        Sample const & sample = samples[sampleIdx];
+        for (std::size_t idx = 0; idx < sample.size(); ++idx) {
+            Float const val = sample[idx];
+            Float const lo = network.getInputLowerBound(idx);
+            Float const hi = network.getInputUpperBound(idx);
+            if (val >= lo and val <= hi) { continue; }
+            std::ostringstream oss;
+            oss << "Sample " << sampleIdx + 1 << " of the dataset " << fileName << ": x" << idx + 1 << " = " << val
+                << " is outside the input domain [" << lo << ", " << hi << "] (see --domain-min, --domain-max)";
+            throw std::invalid_argument{oss.str()};
+        }
+    }
+}
 
 Network::Dataset::Dataset(std::size_t nInputs_, std::size_t nClasses_, std::string_view fileName)
     : _nInputs{nInputs_},

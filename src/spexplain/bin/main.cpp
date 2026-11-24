@@ -71,6 +71,26 @@ bool stringViewToBool(std::string_view sw) {
     return val;
 }
 
+// A comma-separated list of numbers, e.g. "29,0,0,94"; a single number stands for all the inputs
+spexplain::Vector<spexplain::Float> parseDomainBounds(std::string_view sw, std::size_t nInputs) {
+    spexplain::Vector<spexplain::Float> values;
+    std::istringstream iss{std::string{sw}};
+    std::string token;
+    while (std::getline(iss, token, ',')) {
+        try {
+            values.push_back(spexplain::decimalToFloat(token));
+        } catch (std::invalid_argument const &) {
+            throw std::invalid_argument{"Expected a comma-separated list of numbers, got: "s + std::string{sw}};
+        }
+    }
+    if (values.size() == 1) { values.resize(nInputs, values.front()); }
+    if (values.size() != nInputs) {
+        throw std::invalid_argument{"Expected "s + std::to_string(nInputs) + " input bounds or a single one, got " +
+                                    std::to_string(values.size())};
+    }
+    return values;
+}
+
 void printUsage(char * const argv[], std::ostream & os = std::cout) {
     using spexplain::Framework;
     using spexplain::expand::opensmt::InterpolationStrategy;
@@ -86,6 +106,7 @@ void printUsage(char * const argv[], std::ostream & os = std::cout) {
     os << "ARGS:\n";
     os << "\t explain:\t <nn_model_fn> <dataset_fn> [<exp_strategies_spec>]\n";
     os << "\t dump-psi:\t <nn_model_fn>\n";
+    os << "<nn_model_fn>: a network in the NNet format (*.nnet) or in the ONNX format (*.onnx)\n";
 
     os << "STRATEGIES SPEC: '<spec1>[; <spec2>]...'\n";
     os << "Each spec: '<name>[ <param>[, <param>]...]'\n";
@@ -168,6 +189,10 @@ void printUsage(char * const argv[], std::ostream & os = std::cout) {
                          "Fix sample neuron activations as specified in the file");
     printUsageLongOptRow(os, "input-guide-sample-neuron-activations", "<file>",
                          "Guide sample neuron activations as specified in the file");
+    printUsageLongOptRow(os, "domain-min", "<v1>,<v2>,...|<v>",
+                         "The minimums of the input domain (default: from the NNet file, 0 for ONNX)");
+    printUsageLongOptRow(os, "domain-max", "<v1>,<v2>,...|<v>",
+                         "The maximums of the input domain (default: from the NNet file, 1 for ONNX)");
     printUsageOptRow(os, 'S', "", "Print the resulting explanations in the SMT-LIB2 format");
     printUsageOptRow(os, 'I', "", "Print the resulting explanations in the form of intervals");
     printUsageOptRow(os, 'B', "", "Print the resulting explanations in the form of bounds");
@@ -196,8 +221,8 @@ void printUsage(char * const argv[], std::ostream & os = std::cout) {
     os.flush();
 }
 
-std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config & config,
-                           spexplain::Network const & network, std::string * explanationsFnPtr = nullptr) {
+std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config & config, spexplain::Network & network,
+                           std::string * explanationsFnPtr = nullptr) {
 
     int selectedLongOpt = 0;
     // constexpr int versionLongOpt = 1;
@@ -219,6 +244,8 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
     constexpr int domainEpsilonLongOpt = 17;
     constexpr int roundNetworkLongOpt = 18;
     constexpr int roundNetworkFallbackLongOpt = 19;
+    constexpr int domainMinLongOpt = 20;
+    constexpr int domainMaxLongOpt = 21;
 
     struct ::option longOptions[] = {
         {"help", no_argument, nullptr, 'h'},
@@ -253,6 +280,8 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
          inputFixSampleNeuronActivationsLongOpt},
         {"input-guide-sample-neuron-activations", required_argument, &selectedLongOpt,
          inputGuideSampleNeuronActivationsLongOpt},
+        {"domain-min", required_argument, &selectedLongOpt, domainMinLongOpt},
+        {"domain-max", required_argument, &selectedLongOpt, domainMaxLongOpt},
         {"format", required_argument, &selectedLongOpt, formatLongOpt},
         {"shuffle-samples", no_argument, nullptr, 'r'},
         {"max-samples", required_argument, nullptr, 'n'},
@@ -265,6 +294,9 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
     std::string optString = "hV:E:e:s:vqRSIBrn:i:t:";
 
     config.init(network);
+
+    std::optional<spexplain::Vector<spexplain::Float>> optDomainMinimums;
+    std::optional<spexplain::Vector<spexplain::Float>> optDomainMaximums;
 
     while (true) {
         int optIndex = 0;
@@ -321,6 +353,14 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
                         assert(false);
                         break;
                     }
+                    case domainMinLongOpt:
+                        assert(hasArgument);
+                        optDomainMinimums = parseDomainBounds(optargStr, network.nInputs());
+                        break;
+                    case domainMaxLongOpt:
+                        assert(hasArgument);
+                        optDomainMaximums = parseDomainBounds(optargStr, network.nInputs());
+                        break;
                     case encodingNeuronVarsLongOpt:
                         assert(hasArgument);
                         config.setEncodingNeuronVars(stringViewToBool(optargStr));
@@ -492,6 +532,11 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
                 printUsage(argv, std::cerr);
                 return 1;
         }
+    }
+
+    if (optDomainMinimums or optDomainMaximums) {
+        network.setInputBounds(optDomainMinimums.value_or(network.getInputLowerBounds()),
+                               optDomainMaximums.value_or(network.getInputUpperBounds()));
     }
 
     return std::nullopt;

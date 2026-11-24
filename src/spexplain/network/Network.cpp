@@ -213,6 +213,27 @@ AffineLayer const & Network::getFullyConnectedLayer(std::size_t layerNum) const 
     return *fullyConnectedLayers[layerNum - 1];
 }
 
+void Network::setInputBounds(Vector<spexplain::Float> minimums, Vector<spexplain::Float> maximums) {
+    if (minimums.size() != nInputs() or maximums.size() != nInputs()) {
+        throw std::invalid_argument{
+            "The numbers of the input minimums and maximums must be the number of the inputs: "s +
+            std::to_string(nInputs())};
+    }
+    for (std::size_t idx = 0; idx < nInputs(); ++idx) {
+        if (minimums[idx] > maximums[idx]) {
+            throw std::invalid_argument{"The input minimum of x"s + std::to_string(idx + 1) +
+                                        " is greater than its maximum"};
+        }
+    }
+    inputMinimums = std::move(minimums);
+    inputMaximums = std::move(maximums);
+
+    // Computed over the input domain
+    domainNeuronInputBoundsCache.clear();
+    roundingErrorsCache.clear();
+    if (isRounded()) { roundingErrorsCache.emplace(*roundingPlaces, computeRoundingErrors()); }
+}
+
 spexplain::Float Network::getInputLowerBound(std::size_t nodeIndex) const {
     assert(nodeIndex < getLayerSize(0));
     return inputMinimums.at(nodeIndex);

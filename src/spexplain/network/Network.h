@@ -85,6 +85,11 @@ public:
 
     spexplain::Float getInputLowerBound(std::size_t node) const;
     spexplain::Float getInputUpperBound(std::size_t node) const;
+    Vector<spexplain::Float> const & getInputLowerBounds() const { return inputMinimums; }
+    Vector<spexplain::Float> const & getInputUpperBounds() const { return inputMaximums; }
+
+    // Replaces the input domain (and recomputes what is computed over it, e.g. the rounding errors)
+    void setInputBounds(Vector<spexplain::Float> minimums, Vector<spexplain::Float> maximums);
 
     // The fewest binary places s.t. rounding to them is within the absolute tolerance (i.e. half of their unit is)
     static std::size_t roundingPlacesWithin(spexplain::Float tolerance);
