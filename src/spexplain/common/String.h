@@ -5,9 +5,15 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <charconv>
+#include <cmath>
+#include <cstdlib>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 using namespace std::string_literals;
 using namespace std::string_view_literals;
@@ -55,6 +61,70 @@ constexpr std::string_view rtrim(std::string_view sv) {
 
 constexpr std::string_view trim(std::string_view sv) {
     return rtrim(ltrim(sv));
+}
+
+// The float nearest to the decimal (rounded once, directly to the given type)
+template<typename T = Float>
+T decimalToFloat(std::string_view sv) {
+    sv = trim(sv);
+    if (not sv.empty() and sv.front() == '+') { sv.remove_prefix(1); }
+    T value;
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+    auto const [end, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), value);
+    bool const valid = ec == std::errc{} and end == sv.data() + sv.size();
+#else
+    // Floating-point std::from_chars is missing in some standard libraries (e.g. libc++ of Xcode 15): the C library,
+    // which also rounds correctly (in the "C" locale, which the engine never changes), restricted to the forms that
+    // std::from_chars accepts (decimals, infinity and NaN; no whitespace or hexadecimal)
+    auto const isDigit = [](char c) { return std::isdigit(static_cast<unsigned char>(c)); };
+    std::size_t i = (not sv.empty() and sv.front() == '-');
+    auto const isSpecial = [rest = sv.substr(i)] {
+        std::string lower{rest};
+        std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return std::tolower(c); });
+        return lower == "inf" or lower == "infinity" or lower == "nan";
+    };
+    std::size_t const intBegin = i;
+    while (i < sv.size() and isDigit(sv[i])) {
+        ++i;
+    }
+    std::size_t nDigits = i - intBegin;
+    if (i < sv.size() and sv[i] == '.') {
+        std::size_t const fracBegin = ++i;
+        while (i < sv.size() and isDigit(sv[i])) {
+            ++i;
+        }
+        nDigits += i - fracBegin;
+    }
+    bool valid = nDigits > 0;
+    if (valid and i < sv.size() and (sv[i] == 'e' or sv[i] == 'E')) {
+        ++i;
+        if (i < sv.size() and (sv[i] == '+' or sv[i] == '-')) { ++i; }
+        std::size_t const expBegin = i;
+        while (i < sv.size() and isDigit(sv[i])) {
+            ++i;
+        }
+        valid = i > expBegin;
+    }
+    valid = (valid and i == sv.size()) or isSpecial();
+    if (valid) {
+        std::string const str{sv};
+        char * end;
+        errno = 0;
+        if constexpr (std::is_same_v<T, float>) {
+            value = std::strtof(str.c_str(), &end);
+        } else if constexpr (std::is_same_v<T, double>) {
+            value = std::strtod(str.c_str(), &end);
+        } else {
+            static_assert(std::is_same_v<T, long double>);
+            value = std::strtold(str.c_str(), &end);
+        }
+        // As std::from_chars, out of range if it overflows or underflows to zero (a subnormal is in range)
+        valid = end == str.c_str() + str.size() and
+                not(errno == ERANGE and (std::isinf(value) or value == 0) and not isSpecial());
+    }
+#endif
+    if (not valid) { throw std::invalid_argument{"Not a decimal number: "s + std::string{sv}}; }
+    return value;
 }
 } // namespace spexplain
 

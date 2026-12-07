@@ -5,6 +5,13 @@ set(CMAKE_CXX_STANDARD 20)
 
 option(ENABLE_MARABOU "Enable Marabou verifier" OFF)
 
+# The floating-point type of the parameters of the networks, i.e. the precision in which the networks are executed
+set(SPEXPLAIN_NETWORK_FLOAT float CACHE STRING "Floating-point type of the network parameters (float or double)")
+set_property(CACHE SPEXPLAIN_NETWORK_FLOAT PROPERTY STRINGS float double)
+if (NOT SPEXPLAIN_NETWORK_FLOAT MATCHES "^(float|double)$")
+    message(FATAL_ERROR "SPEXPLAIN_NETWORK_FLOAT must be float or double, got: ${SPEXPLAIN_NETWORK_FLOAT}")
+endif()
+
 include(FetchContent)
 
 # Git revisions (branches, tags or commits) of the dependencies

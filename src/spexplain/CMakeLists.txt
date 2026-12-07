@@ -44,6 +44,10 @@ if (ENABLE_MARABOU)
     )
 endif()
 
+target_compile_definitions(spexplain PUBLIC
+    SPEXPLAIN_NETWORK_FLOAT=${SPEXPLAIN_NETWORK_FLOAT}
+)
+
 target_compile_options(spexplain
 PRIVATE
     -Wall -Wextra -pedantic -Wshadow
