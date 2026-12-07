@@ -189,8 +189,8 @@ std::vector<Network::NeuronInputBounds> Network::computeHiddenNeuronInputBounds(
     res.reserve(nHiddenLayers());
     std::vector<Rational> prevLowers, prevUppers;
     for (std::size_t i = 0; i < nInputs(); ++i) {
-        prevLowers.push_back(floatToRational(inputLowers[i]));
-        prevUppers.push_back(floatToRational(inputUppers[i]));
+        prevLowers.push_back(decimalFloatToRational(inputLowers[i]));
+        prevUppers.push_back(decimalFloatToRational(inputUppers[i]));
     }
     for (std::size_t layer = 1; layer < nLayers_ - 1; ++layer) {
         assert(prevLowers.size() == getLayerSize(layer - 1));
