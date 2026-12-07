@@ -1,5 +1,7 @@
 #include "Network.h"
 
+#include <spexplain/common/String.h>
+
 #include <algorithm>
 #include <cassert>
 #include <fstream>
@@ -74,7 +76,7 @@ std::unique_ptr<Network> Network::fromNNetFile(std::string_view filename) {
     std::getline(file, line);
 
     // Min and max input values
-    auto transformation = [](auto const & val) { return std::stod(val); };
+    auto transformation = [](auto const & val) { return decimalToFloat(val); };
     std::getline(file, line);
     auto inputMinValues = static_cast<Values &&>(parseValues(line, transformation));
     std::getline(file, line);
@@ -97,7 +99,8 @@ std::unique_ptr<Network> Network::fromNNetFile(std::string_view filename) {
             std::vector<std::string> weightStrings = split(line, ',');
             weights[layer].emplace_back();
             for (auto const & weightString : weightStrings) {
-                weights[layer][i].push_back(std::stod(weightString));
+                // The precision in which the network is executed
+                weights[layer][i].push_back(decimalToFloat<NetworkFloat>(weightString));
             }
         }
 
@@ -106,7 +109,7 @@ std::unique_ptr<Network> Network::fromNNetFile(std::string_view filename) {
             std::getline(file, line);
             std::vector<std::string> biasStrings = split(line, ',');
             std::string biasString = biasStrings[0];
-            biases[layer].push_back(std::stod(biasString));
+            biases[layer].push_back(decimalToFloat<NetworkFloat>(biasString));
         }
     }
     file.close();
