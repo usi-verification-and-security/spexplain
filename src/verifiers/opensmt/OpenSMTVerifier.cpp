@@ -22,7 +22,9 @@ namespace xai::verifiers {
 
 using namespace opensmt;
 
-using spexplain::floatToRational;
+// The data, the input domains and the bounds are decimals (the network parameters are the exact values of the floats,
+// cf. spexplain::Network::Float)
+using spexplain::decimalFloatToRational;
 
 class OpenSMTVerifier::OpenSMTImpl {
 public:
@@ -40,16 +42,16 @@ public:
     void addExplanationTerm(PTRef const &, std::string termNamePrefix = "");
 
     PTRef makeUpperBound(LayerIndex layer, NodeIndex node, Float value, bool strict = false) {
-        return makeUpperBound(layer, node, floatToRational(value), strict);
+        return makeUpperBound(layer, node, decimalFloatToRational(value), strict);
     }
     PTRef makeLowerBound(LayerIndex layer, NodeIndex node, Float value, bool strict = false) {
-        return makeLowerBound(layer, node, floatToRational(value), strict);
+        return makeLowerBound(layer, node, decimalFloatToRational(value), strict);
     }
     PTRef makeEquality(LayerIndex layer, NodeIndex node, Float value) {
-        return makeEquality(layer, node, floatToRational(value));
+        return makeEquality(layer, node, decimalFloatToRational(value));
     }
     PTRef makeInterval(LayerIndex layer, NodeIndex node, Float lo, Float hi) {
-        return makeInterval(layer, node, floatToRational(lo), floatToRational(hi));
+        return makeInterval(layer, node, decimalFloatToRational(lo), decimalFloatToRational(hi));
     }
     PTRef makeUpperBound(LayerIndex layer, NodeIndex node, FastRational value, bool strict = false);
     PTRef makeLowerBound(LayerIndex layer, NodeIndex node, FastRational value, bool strict = false);
@@ -352,8 +354,8 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
     for (NodeIndex i = 0; i < inputVars.size(); ++i) {
         Float lb = network.getInputLowerBound(i);
         Float ub = network.getInputUpperBound(i);
-        bounds.push_back(logic->mkGeq(inputVars[i], logic->mkRealConst(floatToRational(lb))));
-        bounds.push_back(logic->mkLeq(inputVars[i], logic->mkRealConst(floatToRational(ub))));
+        bounds.push_back(logic->mkGeq(inputVars[i], logic->mkRealConst(decimalFloatToRational(lb))));
+        bounds.push_back(logic->mkLeq(inputVars[i], logic->mkRealConst(decimalFloatToRational(ub))));
     }
     addTerm(logic->mkAnd(bounds));
 
@@ -364,7 +366,7 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
 
         assert(previousLayerRefs.size() == weights.size());
         for (int j = 0; j < weights.size(); ++j) {
-            PTRef weightTerm = logic->mkRealConst(floatToRational(weights[j]));
+            PTRef weightTerm = logic->mkRealConst(spexplain::floatToRational(weights[j]));
             PTRef addend = logic->mkTimes(weightTerm, previousLayerRefs[j]);
             addends.push_back(addend);
         }
@@ -398,7 +400,7 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
         for (NodeIndex node = 0u; node < layerSize; ++node) {
             auto const & weights = network.getWeights(layer, node);
             spexplain::Network::Float bias = network.getBias(layer, node);
-            PTRef biasTerm = logic->mkRealConst(floatToRational(bias));
+            PTRef biasTerm = logic->mkRealConst(spexplain::floatToRational(bias));
 
             PTRef neuronVarsInput;
             PTRef neuronTermsInput;
@@ -449,7 +451,7 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
     for (NodeIndex node = 0u; node < lastLayerSize; ++node) {
         spexplain::Network::Float bias = network.getBias(lastLayerIndex, node);
         auto const & weights = network.getWeights(lastLayerIndex, node);
-        PTRef biasTerm = logic->mkRealConst(floatToRational(bias));
+        PTRef biasTerm = logic->mkRealConst(spexplain::floatToRational(bias));
 
         PTRef input = [&] {
             if (encodeNeuronVars) {
@@ -721,7 +723,7 @@ void OpenSMTVerifier::OpenSMTImpl::addClassificationConstraint(NodeIndex node, F
             // Create a constraint: (outputVarsOrTerms[i] - targetNodeVar) >= threshold
             // The other classes must not reach the class (non-strict: regardless of how ties are broken)
             PTRef diff = logic->mkMinus(outputVarsOrTerms[i], targetNodeVar);
-            PTRef thresholdConst = logic->mkRealConst(floatToRational(threshold));
+            PTRef thresholdConst = logic->mkRealConst(decimalFloatToRational(threshold));
             PTRef constraint = logic->mkGeq(diff, thresholdConst);
             constraints.push_back(constraint);
         }

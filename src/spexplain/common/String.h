@@ -4,6 +4,8 @@
 #include "Print.h"
 
 #include <algorithm>
+#include <array>
+#include <cassert>
 #include <cctype>
 #include <cerrno>
 #include <charconv>
@@ -125,6 +127,17 @@ T decimalToFloat(std::string_view sv) {
 #endif
     if (not valid) { throw std::invalid_argument{"Not a decimal number: "s + std::string{sv}}; }
     return value;
+}
+
+// The shortest decimal (in fixed notation) that converts back to the same value, i.e. exactly the decimals of the input
+// files (e.g. the dataset and the input domains), as long as they have at most 17 significant digits
+inline std::string floatToDecimalString(Float value) {
+    assert(std::isfinite(value));
+    // On the stack; enough for the fixed notation of any double (at most 327 characters, the smallest subnormal)
+    std::array<char, 330> str;
+    auto const [end, ec] = std::to_chars(str.data(), str.data() + str.size(), value, std::chars_format::fixed);
+    assert(ec == std::errc{});
+    return std::string(str.data(), end);
 }
 } // namespace spexplain
 
