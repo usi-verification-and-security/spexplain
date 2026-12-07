@@ -397,7 +397,7 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
         if (storeNeuronTerms) { currentLayerTerms.reserve(layerSize); }
         for (NodeIndex node = 0u; node < layerSize; ++node) {
             auto const & weights = network.getWeights(layer, node);
-            Float bias = network.getBias(layer, node);
+            spexplain::Network::Float bias = network.getBias(layer, node);
             PTRef biasTerm = logic->mkRealConst(floatToRational(bias));
 
             PTRef neuronVarsInput;
@@ -447,7 +447,7 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
     auto lastLayerSize = network.getLayerSize(lastLayerIndex);
     outputVarsOrTerms.clear();
     for (NodeIndex node = 0u; node < lastLayerSize; ++node) {
-        Float bias = network.getBias(lastLayerIndex, node);
+        spexplain::Network::Float bias = network.getBias(lastLayerIndex, node);
         auto const & weights = network.getWeights(lastLayerIndex, node);
         PTRef biasTerm = logic->mkRealConst(floatToRational(bias));
 

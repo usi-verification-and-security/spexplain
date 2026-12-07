@@ -1,5 +1,7 @@
 #include "Network.h"
 
+#include <spexplain/common/String.h>
+
 #include <algorithm>
 #include <cassert>
 #include <fstream>
@@ -74,7 +76,7 @@ std::unique_ptr<Network> Network::fromNNetFile(std::string_view filename) {
     std::getline(file, line);
 
     // Min and max input values
-    auto transformation = [](auto const & val) { return std::stod(val); };
+    auto transformation = [](auto const & val) { return decimalToFloat(val); };
     std::getline(file, line);
     auto inputMinValues = static_cast<Values &&>(parseValues(line, transformation));
     std::getline(file, line);
@@ -97,7 +99,8 @@ std::unique_ptr<Network> Network::fromNNetFile(std::string_view filename) {
             std::vector<std::string> weightStrings = split(line, ',');
             weights[layer].emplace_back();
             for (auto const & weightString : weightStrings) {
-                weights[layer][i].push_back(std::stod(weightString));
+                // The precision in which the network is executed
+                weights[layer][i].push_back(decimalToFloat<Float>(weightString));
             }
         }
 
@@ -106,7 +109,7 @@ std::unique_ptr<Network> Network::fromNNetFile(std::string_view filename) {
             std::getline(file, line);
             std::vector<std::string> biasStrings = split(line, ',');
             std::string biasString = biasStrings[0];
-            biases[layer].push_back(std::stod(biasString));
+            biases[layer].push_back(decimalToFloat<Float>(biasString));
         }
     }
     file.close();
@@ -130,31 +133,31 @@ std::size_t Network::getLayerSize(std::size_t layerNum) const {
     return biases[layerNum - 1].size();
 }
 
-Network::Values const & Network::getWeights(std::size_t layerNum, std::size_t nodeIndex) const {
+Network::Floats const & Network::getWeights(std::size_t layerNum, std::size_t nodeIndex) const {
     assert(layerNum > 0);
     assert(nodeIndex < getLayerSize(layerNum));
     return weights[layerNum - 1][nodeIndex];
 }
 
-Float Network::getBias(std::size_t layerNum, std::size_t nodeIndex) const {
+Network::Float Network::getBias(std::size_t layerNum, std::size_t nodeIndex) const {
     assert(layerNum > 0);
     assert(nodeIndex < getLayerSize(layerNum));
     return biases[layerNum - 1][nodeIndex];
 }
 
-Float Network::getInputLowerBound(std::size_t nodeIndex) const {
+spexplain::Float Network::getInputLowerBound(std::size_t nodeIndex) const {
     assert(nodeIndex < getLayerSize(0));
     return inputMinimums.at(nodeIndex);
 }
 
-Float Network::getInputUpperBound(std::size_t nodeIndex) const {
+spexplain::Float Network::getInputUpperBound(std::size_t nodeIndex) const {
     assert(nodeIndex < getLayerSize(0));
     return inputMaximums.at(nodeIndex);
 }
 
 namespace {
     // The bounds of w x + b over the box of x
-    std::pair<Rational, Rational> affineBounds(Network::Values const & nodeWeights, Float bias,
+    std::pair<Rational, Rational> affineBounds(Network::Floats const & nodeWeights, Network::Float bias,
                                                std::vector<Rational> const & prevLowers,
                                                std::vector<Rational> const & prevUppers) {
         assert(nodeWeights.size() == prevLowers.size());
@@ -256,14 +259,19 @@ std::vector<Network::Output::Values> Network::computeOutputValues(Sample const &
 
     bool const storeHiddenNeuronValues = evalConf.storeHiddenNeuronValues;
 
-    static_assert(std::is_same_v<Values, Output::Values>);
+    static_assert(std::is_same_v<Floats, Output::Values>);
 
     std::size_t const nLayers_ = nLayers();
     std::size_t const nHiddenLayers_ = nHiddenLayers();
 
-    auto previousLayerValues = sample;
-    Values currentLayerValues;
-    std::vector<Values> outputValues;
+    // As executed: the inputs converted to Float, and all the arithmetic in Float
+    Floats previousLayerValues;
+    previousLayerValues.reserve(nVars);
+    for (spexplain::Float val : sample) {
+        previousLayerValues.push_back(static_cast<Float>(val));
+    }
+    Floats currentLayerValues;
+    std::vector<Floats> outputValues;
     if (not storeHiddenNeuronValues) {
         outputValues.reserve(1);
     } else {
@@ -275,7 +283,7 @@ std::vector<Network::Output::Values> Network::computeOutputValues(Sample const &
         for (std::size_t node = 0; node < layerSize; ++node) {
             auto const & incomingWeights = getWeights(layer, node);
             assert(incomingWeights.size() == previousLayerValues.size());
-            Values addends;
+            Floats addends;
             for (auto i = 0u; i < incomingWeights.size(); ++i) {
                 addends.push_back(incomingWeights[i] * previousLayerValues[i]);
             }
@@ -330,18 +338,18 @@ Network::Classification Network::computeNonBinaryClassification(Output::Values c
 void Network::Values::print(std::ostream & os) const {
     assert(not empty());
     os << front();
-    for (Float val : *this | std::views::drop(1)) {
+    for (spexplain::Float val : *this | std::views::drop(1)) {
         os << ',' << val;
     }
 }
 
-Float getOutputValue(Network::Output::Values const & values, std::size_t nodeIndex) {
+Network::Float getOutputValue(Network::Output::Values const & values, std::size_t nodeIndex) {
     assert(nodeIndex < values.size());
     return values[nodeIndex];
 }
 
-Float getHiddenNeuronValue(std::vector<Network::Output::Values> const & values, std::size_t layerNum,
-                           std::size_t nodeIndex) {
+Network::Float getHiddenNeuronValue(std::vector<Network::Output::Values> const & values, std::size_t layerNum,
+                                    std::size_t nodeIndex) {
     std::size_t const hiddenLayerIdx = layerNum - 1;
     if (hiddenLayerIdx >= values.size()) {
         throw std::out_of_range{"Hidden layer index is out of range: "s + std::to_string(layerNum) +
@@ -353,15 +361,15 @@ Float getHiddenNeuronValue(std::vector<Network::Output::Values> const & values, 
 }
 
 bool activatedHiddenNeuron(Network::Output const & output, std::size_t layerNum, std::size_t nodeIndex) {
-    Float const value = getHiddenNeuronOutputValue(output, layerNum, nodeIndex);
+    Network::Float const value = getHiddenNeuronOutputValue(output, layerNum, nodeIndex);
     assert(value >= 0);
-    return value > Float{0};
+    return value > Network::Float{0};
 }
 
 bool borderlineHiddenNeuron(Network::Output const & output, std::size_t layerNum, std::size_t nodeIndex) {
-    static constexpr Float epsilon = 1e-3;
+    static constexpr Network::Float epsilon = 1e-3;
 
-    Float const value = getHiddenNeuronInputValue(output, layerNum, nodeIndex);
+    Network::Float const value = getHiddenNeuronInputValue(output, layerNum, nodeIndex);
     return value >= -epsilon and value <= epsilon;
 }
 } // namespace spexplain

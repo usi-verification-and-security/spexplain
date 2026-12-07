@@ -4,15 +4,33 @@
 #include <spexplain/common/Core.h>
 #include <spexplain/common/Rational.h>
 
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string_view>
 #include <vector>
 
+#ifndef SPEXPLAIN_NETWORK_FLOAT
+#error "SPEXPLAIN_NETWORK_FLOAT is not defined"
+#endif
+
 namespace spexplain {
 class Network {
 public:
-    struct Values : std::vector<Float> {
+    // The floating-point type of the network as executed (set by CMake): of its parameters (weights and biases) and
+    // of the values of its neurons. Overrides spexplain::Float within Network, which is kept for the data (the samples,
+    // the input domain) and for the bounds; the floats are converted to spexplain::Float exactly
+    using Float = SPEXPLAIN_NETWORK_FLOAT;
+    static_assert(std::numeric_limits<Float>::radix == std::numeric_limits<spexplain::Float>::radix);
+    static_assert(std::numeric_limits<Float>::digits <= std::numeric_limits<spexplain::Float>::digits);
+    static_assert(std::numeric_limits<Float>::max_exponent <= std::numeric_limits<spexplain::Float>::max_exponent);
+    static_assert(std::numeric_limits<Float>::min_exponent >= std::numeric_limits<spexplain::Float>::min_exponent);
+
+    using Floats = std::vector<Float>;
+
+    // The values of the data (the samples, the input domain), as read; in computations they are either exact
+    // rationals, or converted to Float as the inputs of the executed network
+    struct Values : std::vector<spexplain::Float> {
         using Idx = size_type;
 
         using vector::vector;
@@ -31,7 +49,7 @@ public:
     using Sample = Values;
 
     struct Output {
-        using Values = Network::Values;
+        using Values = Floats;
 
         Classification classification;
         Values values{};
@@ -53,12 +71,12 @@ public:
 
     std::size_t getLayerSize(std::size_t layerNum) const;
 
-    Values const & getWeights(std::size_t layerNum, std::size_t nodeIndex) const;
+    Floats const & getWeights(std::size_t layerNum, std::size_t nodeIndex) const;
 
     Float getBias(std::size_t layerNum, std::size_t nodeIndex) const;
 
-    Float getInputLowerBound(std::size_t node) const;
-    Float getInputUpperBound(std::size_t node) const;
+    spexplain::Float getInputLowerBound(std::size_t node) const;
+    spexplain::Float getInputUpperBound(std::size_t node) const;
 
     // Sound bounds of the inputs of the hidden neurons (before the ReLU) over the box of the inputs, of the network as
     // the engine encodes it (cf. floatToRational), by interval bound propagation in exact rationals; per hidden layer
@@ -87,8 +105,8 @@ protected:
     Classification computeNonBinaryClassification(Output::Values const &) const;
 
 private:
-    using Weights = std::vector<std::vector<Values>>;
-    using Biases = std::vector<Values>;
+    using Weights = std::vector<std::vector<Floats>>;
+    using Biases = std::vector<Floats>;
 
     Network(std::size_t numInputs_, std::size_t numOutputs_, std::size_t numLayers_, std::size_t maxLayerSize_,
             Values inputMinimums_, Values inputMaximums_, Weights weights_, Biases biases_)
@@ -112,16 +130,19 @@ private:
     mutable std::optional<std::vector<NeuronInputBounds>> domainNeuronInputBoundsCache{};
 };
 
-Float getOutputValue(Network::Output::Values const &, std::size_t nodeIndex);
-inline Float getOutputValue(Network::Output const & output, std::size_t nodeIndex) {
+Network::Float getOutputValue(Network::Output::Values const &, std::size_t nodeIndex);
+inline Network::Float getOutputValue(Network::Output const & output, std::size_t nodeIndex) {
     return getOutputValue(output.values, nodeIndex);
 }
 
-Float getHiddenNeuronValue(std::vector<Network::Output::Values> const &, std::size_t layerNum, std::size_t nodeIndex);
-inline Float getHiddenNeuronInputValue(Network::Output const & output, std::size_t layerNum, std::size_t nodeIndex) {
+Network::Float getHiddenNeuronValue(std::vector<Network::Output::Values> const &, std::size_t layerNum,
+                                    std::size_t nodeIndex);
+inline Network::Float getHiddenNeuronInputValue(Network::Output const & output, std::size_t layerNum,
+                                                std::size_t nodeIndex) {
     return getHiddenNeuronValue(output.hiddenNeuronInputValues, layerNum, nodeIndex);
 }
-inline Float getHiddenNeuronOutputValue(Network::Output const & output, std::size_t layerNum, std::size_t nodeIndex) {
+inline Network::Float getHiddenNeuronOutputValue(Network::Output const & output, std::size_t layerNum,
+                                                 std::size_t nodeIndex) {
     return getHiddenNeuronValue(output.hiddenNeuronOutputValues, layerNum, nodeIndex);
 }
 
