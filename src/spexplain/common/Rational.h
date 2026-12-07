@@ -9,10 +9,12 @@
 namespace spexplain {
 using Rational = opensmt::FastRational;
 
-// The number as the engine encodes it (the network, the data, the input domains and the bounds)
-//+ convert exactly: std::to_string rounds to 6 decimals, which also applies to the samples and to the weights,
-// biases and bounds of the network, e.g. tight explanations may then not contain the original sample
+// The exact value of the float (a dyadic rational): the semantics of the network parameters (cf. Network::Float)
 Rational floatToRational(Float);
+
+// The decimal that the float stands for, i.e. exactly the decimals of the input files (cf. floatToDecimalString):
+// the semantics of the data, the input domains and the bounds
+Rational decimalFloatToRational(Float);
 } // namespace spexplain
 
 #endif // SPEXPLAIN_RATIONAL_H

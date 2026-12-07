@@ -78,9 +78,9 @@ public:
     spexplain::Float getInputLowerBound(std::size_t node) const;
     spexplain::Float getInputUpperBound(std::size_t node) const;
 
-    // Sound bounds of the inputs of the hidden neurons (before the ReLU) over the box of the inputs, of the network as
-    // the engine encodes it (cf. floatToRational), by interval bound propagation in exact rationals; per hidden layer
-    // (the first is layer 1)
+    // Sound bounds of the inputs of the hidden neurons (before the ReLU) over the box of the inputs (their decimals),
+    // of the network as the engine encodes it (cf. floatToRational, decimalFloatToRational), by interval bound
+    // propagation in exact rationals; per hidden layer (the first is layer 1)
     struct NeuronInputBounds {
         std::vector<Rational> lowers{};
         std::vector<Rational> uppers{};
