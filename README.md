@@ -104,6 +104,16 @@ In this case, options that are related to debug build type should use the `*DEBU
 For example `DEBUG_BUILD_DIR=<build_dir>`.
 The default `<build_dir>` in debug mode is `build-debug`.
 
+### Precision of the networks
+
+The weights and biases of a network are the floating-point numbers of the executed network
+(the decimals of the NNet file rounded to the nearest such numbers),
+and the engine reasons about their exact values as rational numbers.
+The data (the sample points), the input domains and the bounds in explanations are taken as the decimals they are written as.
+The floating-point type of the networks is `float` (32 bits) by default;
+it can be changed by the CMake option `SPEXPLAIN_NETWORK_FLOAT`, for example:
+`make CMAKE_FLAGS=-DSPEXPLAIN_NETWORK_FLOAT=double`.
+
 In order to build with an additional verifier [Marabou](https://github.com/NeuralNetworkVerification/Marabou) that is more efficient for simplistic explanations such as abductive or interval explanations than OpenSMT2, run
 ```
 make marabou
@@ -605,6 +615,21 @@ other explanations contain the box as separate conjuncts.
 In the statistics (`-s`), `#features` does not count the box,
 nor the conditions of the fixed neuron activations.
 The option has no effect on `dump-psi`.
+
+The exact weights of a network can make the explanations slow to compute.
+The option `--round-network <tolerance>` (only with `opensmt`) rounds the weights and biases
+to the fewest binary places within the absolute tolerance (e.g., `1e-9`),
+which makes them simpler (e.g., tiny weights become zero),
+while the explanations stay sound with respect to the original network:
+the engine computes a bound of the error of the outputs of the rounded network over the input domain,
+and requires the class of a sample point to hold with this margin in the rounded network.
+The bound is printed at the start.
+If the output of a sample point is within the margin,
+by default the rounding is refined for that sample point (up to the original network);
+with `--round-network-fallback skip`, the sample point is skipped with a warning instead,
+with the explanation `<null>` and `<skipped>` in the run times and the statistics.
+The option also applies to `dump-psi`:
+the dumped queries contain the rounded network and the margin.
 
 ### Examples
 
