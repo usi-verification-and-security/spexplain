@@ -66,6 +66,14 @@ public:
     // domain of each feature (L-inf), as explicit and fixed constraints of the explanation
     void setDomainEpsilon(Float epsilon) { domainEpsilon = epsilon; }
 
+    void setNetworkRoundingTolerance(Float tolerance) { networkRoundingTolerance = tolerance; }
+
+    // What to do with a sample whose output is within the rounding error of the network (the classification may
+    // differ in the original network): refine the rounding for the sample (until its output is safely outside the
+    // error, possibly up to the original network), or skip the sample
+    enum class NetworkRoundingFallback { refine, skip };
+    void setNetworkRoundingFallback(NetworkRoundingFallback fallback) { networkRoundingFallback = fallback; }
+
     void fixDefaultSampleNeuronActivations(
         DefaultSampleNeuronActivations sampleNeuronActivations = DefaultSampleNeuronActivations::all) {
         _fixDefaultSampleNeuronActivations = sampleNeuronActivations;
@@ -184,6 +192,15 @@ public:
     [[nodiscard]]
     std::optional<Float> getDomainEpsilon() const {
         return domainEpsilon;
+    }
+
+    [[nodiscard]]
+    std::optional<Float> getNetworkRoundingTolerance() const {
+        return networkRoundingTolerance;
+    }
+    [[nodiscard]]
+    NetworkRoundingFallback getNetworkRoundingFallback() const {
+        return networkRoundingFallback;
     }
 
     [[nodiscard]]
@@ -313,6 +330,9 @@ protected:
     std::optional<bool> _allowNeuronVarsInExplanations{};
 
     std::optional<Float> domainEpsilon{};
+
+    std::optional<Float> networkRoundingTolerance{};
+    NetworkRoundingFallback networkRoundingFallback{NetworkRoundingFallback::refine};
 
     DefaultSampleNeuronActivations _fixDefaultSampleNeuronActivations{defaultFixingOfSampleNeuronActivations};
     DefaultSampleNeuronActivations _guideDefaultSampleNeuronActivations{defaultGuidanceOfSampleNeuronActivations};

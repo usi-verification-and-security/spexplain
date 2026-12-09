@@ -1,5 +1,6 @@
 #include "Network.h"
 
+#include <spexplain/common/Rational.h>
 #include <spexplain/common/String.h>
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <numeric>
 #include <ranges>
 #include <sstream>
+#include <stdexcept>
 
 namespace spexplain {
 using namespace std::string_literals;
@@ -217,10 +219,161 @@ std::vector<Network::NeuronInputBounds> Network::computeHiddenNeuronInputBounds(
 }
 
 std::vector<Network::NeuronInputBounds> const & Network::getHiddenNeuronInputBoundsInDomain() const {
-    if (not domainNeuronInputBoundsCache) {
-        domainNeuronInputBoundsCache = computeHiddenNeuronInputBounds(inputMinimums, inputMaximums);
+    auto it = domainNeuronInputBoundsCache.find(roundingPlaces);
+    if (it == domainNeuronInputBoundsCache.end()) {
+        it = domainNeuronInputBoundsCache
+                 .emplace(roundingPlaces, computeHiddenNeuronInputBounds(inputMinimums, inputMaximums))
+                 .first;
     }
-    return *domainNeuronInputBoundsCache;
+    return it->second;
+}
+
+std::size_t Network::roundingPlacesWithin(Float tolerance) {
+    assert(tolerance > 0);
+    return binaryPlacesWithin(decimalFloatToRational(tolerance));
+}
+
+namespace {
+    // The nearest multiple of 2^-places, half away from zero; exact in floats: the scaling by a power of two is exact,
+    // and the result has at most the significant bits of the value
+    Float roundFloatToBinaryPlaces(Float value, std::size_t places) {
+        int const exp = static_cast<int>(places);
+        Float const res = std::ldexp(std::round(std::ldexp(value, exp)), -exp);
+        assert(floatToRational(res) == roundToBinaryPlaces(floatToRational(value), places));
+        return res;
+    }
+} // namespace
+
+void Network::setRounding(std::optional<std::size_t> places) {
+    if (places == roundingPlaces) { return; }
+    if (not isRounded()) {
+        originalWeights = weights;
+        originalBiases = biases;
+    }
+    roundingPlaces = places;
+    if (not places) {
+        weights = std::move(originalWeights);
+        biases = std::move(originalBiases);
+        originalWeights.clear();
+        originalBiases.clear();
+        return;
+    }
+
+    for (std::size_t layer = 0; layer < weights.size(); ++layer) {
+        for (std::size_t node = 0; node < weights[layer].size(); ++node) {
+            for (std::size_t i = 0; i < weights[layer][node].size(); ++i) {
+                weights[layer][node][i] = roundFloatToBinaryPlaces(originalWeights[layer][node][i], *places);
+            }
+            biases[layer][node] = roundFloatToBinaryPlaces(originalBiases[layer][node], *places);
+        }
+    }
+
+    if (not roundingErrorsCache.contains(*places)) { roundingErrorsCache.emplace(*places, computeRoundingErrors()); }
+}
+
+std::size_t Network::getExactRoundingPlaces() const {
+    Weights const & ws = isRounded() ? originalWeights : weights;
+    Biases const & bs = isRounded() ? originalBiases : biases;
+    std::size_t places = 0;
+    auto const update = [&](Float val) {
+        if (val == 0) { return; }
+        // val = mantissa * 2^(exp - digits) with an integral mantissa
+        int exp;
+        std::frexp(val, &exp);
+        int const fractionalBits = std::numeric_limits<Float>::digits - exp;
+        if (fractionalBits > 0) { places = std::max(places, static_cast<std::size_t>(fractionalBits)); }
+    };
+    for (auto const & layerWeights : ws) {
+        for (auto const & nodeWeights : layerWeights) {
+            std::ranges::for_each(nodeWeights, update);
+        }
+    }
+    for (auto const & layerBiases : bs) {
+        std::ranges::for_each(layerBiases, update);
+    }
+    return places;
+}
+
+Float Network::getOutputRoundingError() const {
+    if (not isRounded()) { return 0; }
+    return roundingErrorsCache.at(*roundingPlaces).output;
+}
+
+Float Network::getOutputDifferenceRoundingError() const {
+    if (not isRounded()) { return 0; }
+    return roundingErrorsCache.at(*roundingPlaces).outputDifference;
+}
+
+Network::RoundingErrors Network::computeRoundingErrors() const {
+    assert(isRounded());
+    std::size_t const nLayers_ = nLayers();
+
+    // The bounds of the values of the previous layer of the original network, and of their errors in the rounded
+    // network; rounded outwards to floats, s.t. the rationals do not grow across the layers
+    Values lowerBounds = inputMinimums;
+    Values upperBounds = inputMaximums;
+    Values errors(nInputs(), 0);
+    for (std::size_t layer = 1; layer < nLayers_; ++layer) {
+        std::size_t const layerSize = getLayerSize(layer);
+        std::size_t const prevLayerSize = getLayerSize(layer - 1);
+        assert(lowerBounds.size() == prevLayerSize);
+
+        std::vector<Rational> prevLowers, prevUppers, prevMagnitudes, prevErrors;
+        for (std::size_t i = 0; i < prevLayerSize; ++i) {
+            prevLowers.push_back(decimalFloatToRational(lowerBounds[i]));
+            prevUppers.push_back(decimalFloatToRational(upperBounds[i]));
+            prevMagnitudes.push_back(std::max(abs(prevLowers.back()), abs(prevUppers.back())));
+            prevErrors.push_back(decimalFloatToRational(errors[i]));
+        }
+
+        Values currentLowerBounds, currentUpperBounds, currentErrors;
+        for (std::size_t node = 0; node < layerSize; ++node) {
+            auto const & nodeWeights = originalWeights[layer - 1][node];
+            auto const & nodeRoundedWeights = weights[layer - 1][node];
+            assert(nodeWeights.size() == prevLayerSize);
+            assert(nodeRoundedWeights.size() == prevLayerSize);
+
+            Rational const b = floatToRational(originalBiases[layer - 1][node]);
+            Rational const roundedB = floatToRational(biases[layer - 1][node]);
+
+            auto [lower, upper] = affineBounds(nodeWeights, originalBiases[layer - 1][node], prevLowers, prevUppers);
+            // |W~ h~ + b~ - W h - b| <= |W~| |h~ - h| + |W~ - W| |h| + |b~ - b|
+            Rational error = abs(roundedB - b);
+            for (std::size_t i = 0; i < prevLayerSize; ++i) {
+                Rational const w = floatToRational(nodeWeights[i]);
+                Rational const roundedW = floatToRational(nodeRoundedWeights[i]);
+                error += abs(roundedW) * prevErrors[i] + abs(roundedW - w) * prevMagnitudes[i];
+            }
+
+            bool const isOutputLayer = (layer == nLayers_ - 1);
+            // ReLU is monotone and 1-Lipschitz
+            if (not isOutputLayer) {
+                if (lower < 0) { lower = 0; }
+                if (upper < 0) { upper = 0; }
+            }
+            currentLowerBounds.push_back(rationalToLowerFloat(lower));
+            currentUpperBounds.push_back(rationalToUpperFloat(upper));
+            currentErrors.push_back(rationalToUpperFloat(error));
+        }
+
+        lowerBounds = std::move(currentLowerBounds);
+        upperBounds = std::move(currentUpperBounds);
+        errors = std::move(currentErrors);
+    }
+
+    assert(errors.size() == nOutputs());
+    RoundingErrors res;
+    res.output = *std::ranges::max_element(errors);
+    // Not twice the maximum in floats: the decimal of the float may be below twice the rational
+    Rational maxDifferenceError = 0;
+    for (std::size_t i = 0; i < nOutputs(); ++i) {
+        for (std::size_t j = i + 1; j < nOutputs(); ++j) {
+            Rational const differenceError = decimalFloatToRational(errors[i]) + decimalFloatToRational(errors[j]);
+            if (differenceError > maxDifferenceError) { maxDifferenceError = differenceError; }
+        }
+    }
+    res.outputDifference = rationalToUpperFloat(maxDifferenceError);
+    return res;
 }
 
 Network::Output Network::evaluate(Sample const & sample, EvalConfig const & conf) const {

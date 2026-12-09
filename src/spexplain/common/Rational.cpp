@@ -19,6 +19,15 @@ namespace {
         free(rationalString);
         return res;
     }
+
+    Rational powerOfTwo(std::size_t exponent) {
+        mpz_t pow;
+        mpz_init_set_ui(pow, 1);
+        mpz_mul_2exp(pow, pow, exponent);
+        Rational res{pow};
+        mpz_clear(pow);
+        return res;
+    }
 } // namespace
 
 Rational floatToRational(Float value) {
@@ -47,5 +56,45 @@ Rational floatToRational(Float value) {
 
 Rational decimalFloatToRational(Float value) {
     return decimalToRational(floatToDecimalString(value));
+}
+
+namespace {
+    template<bool upper>
+    Float rationalToBoundingFloat(Rational const & val) {
+        constexpr Float dir = upper ? std::numeric_limits<Float>::infinity() : -std::numeric_limits<Float>::infinity();
+        Float res = val.get_d();
+        assert(std::isfinite(res));
+        // The conversion is approximate in both directions, so step until the decimal of the float bounds the value
+        while (upper ? decimalFloatToRational(res) < val : val < decimalFloatToRational(res)) {
+            res = std::nextafter(res, dir);
+        }
+        return res;
+    }
+} // namespace
+
+Float rationalToUpperFloat(Rational const & val) {
+    return rationalToBoundingFloat<true>(val);
+}
+
+Float rationalToLowerFloat(Rational const & val) {
+    return rationalToBoundingFloat<false>(val);
+}
+
+std::size_t binaryPlacesWithin(Rational const & tolerance) {
+    assert(tolerance > 0);
+    Rational halfUnit{1, 2};
+    std::size_t places = 0;
+    for (; halfUnit > tolerance; ++places) {
+        halfUnit /= 2;
+    }
+    return places;
+}
+
+Rational roundToBinaryPlaces(Rational const & value, std::size_t places) {
+    Rational const scale = powerOfTwo(places);
+    // Half away from zero
+    Rational rounded = (abs(value) * scale + Rational{1, 2}).floor();
+    if (value < 0) { rounded = -rounded; }
+    return rounded / scale;
 }
 } // namespace spexplain

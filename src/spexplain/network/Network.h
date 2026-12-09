@@ -4,6 +4,7 @@
 #include <spexplain/common/Core.h>
 #include <spexplain/common/Rational.h>
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -60,6 +61,25 @@ public:
     Float getInputLowerBound(std::size_t node) const;
     Float getInputUpperBound(std::size_t node) const;
 
+    // The fewest binary places s.t. rounding to them is within the absolute tolerance (i.e. half of their unit is)
+    static std::size_t roundingPlacesWithin(Float tolerance);
+
+    // Rounds the weights and biases of the original network to the nearest multiples of 2^-places (half away from
+    // zero; e.g. the tiny ones become zero), which are again floats (cf. NetworkFloat); and computes sound bounds of
+    // the resulting error of the outputs over the input domain (by interval bound propagation in exact rationals,
+    // cached per places); without places, restores the original network
+    void setRounding(std::optional<std::size_t> places);
+    std::optional<std::size_t> getRoundingPlaces() const { return roundingPlaces; }
+    bool isRounded() const { return roundingPlaces.has_value(); }
+
+    // The places from which the rounding does not change the original network
+    std::size_t getExactRoundingPlaces() const;
+
+    // Upper bounds (the decimals of the floats are) of the absolute difference of any output, resp. of the difference
+    // of any two outputs, of the rounded network from the original network over the input domain (zero if not rounded)
+    Float getOutputRoundingError() const;
+    Float getOutputDifferenceRoundingError() const;
+
     // Sound bounds of the inputs of the hidden neurons (before the ReLU) over the box of the inputs (their decimals),
     // of the network as the engine encodes it (cf. floatToRational, decimalFloatToRational), by interval bound
     // propagation in exact rationals; per hidden layer (the first is layer 1)
@@ -69,7 +89,7 @@ public:
     };
     std::vector<NeuronInputBounds> computeHiddenNeuronInputBounds(Values const & inputLowers,
                                                                   Values const & inputUppers) const;
-    // The same over the input domain, cached
+    // The same over the input domain, cached per rounding places
     std::vector<NeuronInputBounds> const & getHiddenNeuronInputBoundsInDomain() const;
 
     struct EvalConfig {
@@ -109,7 +129,21 @@ private:
     Values inputMaximums;
     Weights weights;
     Biases biases;
-    mutable std::optional<std::vector<NeuronInputBounds>> domainNeuronInputBoundsCache{};
+
+    struct RoundingErrors {
+        Float output;
+        Float outputDifference;
+    };
+
+    RoundingErrors computeRoundingErrors() const;
+
+    std::optional<std::size_t> roundingPlaces{};
+    // The original parameters while rounded
+    Weights originalWeights{};
+    Biases originalBiases{};
+    std::map<std::size_t, RoundingErrors> roundingErrorsCache{};
+    // Keyed by the rounding places (none: the original network)
+    mutable std::map<std::optional<std::size_t>, std::vector<NeuronInputBounds>> domainNeuronInputBoundsCache{};
 };
 
 Float getOutputValue(Network::Output::Values const &, std::size_t nodeIndex);
