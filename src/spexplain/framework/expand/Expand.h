@@ -116,6 +116,10 @@ protected:
     void resetVerifier();
 
     void assertClassification(Network::Classification const &);
+    bool withinOutputRoundingError(Network::Output const &) const;
+    // Refines the rounding of the network until the output of the sample is safely outside the rounding error (at worst
+    // the original network); returns the output in the refined network
+    Network::Output refineNetworkRounding(Network::Sample const &);
     void resetClassification();
 
     void postprocessExplanation(Explanations &, Sample::Idx);
