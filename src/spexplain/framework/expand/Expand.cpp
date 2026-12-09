@@ -22,8 +22,11 @@
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
+#include <limits>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -69,7 +72,11 @@ std::unique_ptr<xai::verifiers::Verifier> Framework::Expand::makeVerifier(std::s
 #ifdef MARABOU
     //+ Marabou could assert the box as scoped bounds
     bool const restrictingDomain = framework.getConfig().getDomainEpsilon().has_value();
-    if (name.empty() and not requiresSMTSolver and not restrictingDomain) { name = "marabou"sv; }
+    // The rounding of the network is sound only with exact rationals
+    bool const roundingNetwork = framework.getConfig().getNetworkRoundingTolerance().has_value();
+    if (name.empty() and not requiresSMTSolver and not restrictingDomain and not roundingNetwork) {
+        name = "marabou"sv;
+    }
 #endif
 
     if (name.empty() or toLower(name) == "opensmt") {
@@ -83,6 +90,11 @@ std::unique_ptr<xai::verifiers::Verifier> Framework::Expand::makeVerifier(std::s
         }
         if (restrictingDomain) {
             throw std::invalid_argument{"Verifier marabou is not compatible with --domain-epsilon"};
+        }
+        if (roundingNetwork) {
+            throw std::invalid_argument{
+                "Verifier marabou is not compatible with --round-network: the rounding is sound "
+                "only with exact rationals"};
         }
         return std::make_unique<xai::verifiers::MarabouVerifier>();
 #endif
@@ -234,6 +246,10 @@ void Framework::Expand::operator()(Explanations & explanations, Network::Dataset
     [[maybe_unused]]
     auto const timeoutPer = config.getTimeLimitPerExplanation();
 
+    auto const roundingFallback = config.getNetworkRoundingFallback();
+    // A refinement of the rounding for a sample is undone after the sample
+    auto const baseRoundingPlaces = framework.getNetwork().getRoundingPlaces();
+
     auto & print = framework.getPrint();
     bool const printingInfo = not print.ignoringInfo();
     bool const printingExplanations = not print.ignoringExplanations();
@@ -302,27 +318,53 @@ void Framework::Expand::operator()(Explanations & explanations, Network::Dataset
         char const * failureString = nullptr;
         if (timeoutPerIsSet) { verifierPtr->setTimeLimit(timeoutPer); }
 
-        auto const & output = data.getComputedOutput(idx);
+        Network::Output const * outputPtr = &data.getComputedOutput(idx);
 
-        setSampleDomain(data.getSample(idx));
-        preprocessSampleModel(idx, output);
-        assertSampleModel();
-        assertSampleDomain();
-
-        auto const & cls = output.classification;
-        assertClassification(cls);
-
-        try {
-            for (auto & strategy : strategies) {
-                strategy->execute(explanations, data, idx);
+        // The original network may classify the sample differently within the rounding error of the network
+        std::optional<Network::Output> refinedOutput;
+        bool const withinRoundingError = withinOutputRoundingError(*outputPtr);
+        if (withinRoundingError) {
+            if (roundingFallback == Config::NetworkRoundingFallback::skip) {
+                cwarn << "Warning: the output of sample #" << idx + 1
+                      << " is within the rounding error of the network, skipped\n";
+                failureString = skippedString;
+            } else {
+                assert(roundingFallback == Config::NetworkRoundingFallback::refine);
+                refinedOutput = refineNetworkRounding(data.getSample(idx));
+                outputPtr = &*refinedOutput;
+                auto const & network = framework.getNetwork();
+                cinfo << "(the rounding refined to ";
+                if (auto optPlaces = network.getRoundingPlaces()) {
+                    cinfo << *optPlaces << " binary places) ";
+                } else {
+                    cinfo << "the original network) ";
+                }
             }
-        } catch (UnknownResultInternalException) {
-            assert(timeoutPerIsSet);
-            failureString = timeoutString;
-        } catch (InvalidExplanationInternalException) {
-            assert(not getExplanation(explanations, idx).isVerified());
-            failureString = invalidString;
-            ++nInvalid;
+        }
+        auto const & output = *outputPtr;
+
+        bool const processing = not failureString;
+        if (processing) {
+            setSampleDomain(data.getSample(idx));
+            preprocessSampleModel(idx, output);
+            assertSampleModel();
+            assertSampleDomain();
+
+            auto const & cls = output.classification;
+            assertClassification(cls);
+
+            try {
+                for (auto & strategy : strategies) {
+                    strategy->execute(explanations, data, idx);
+                }
+            } catch (UnknownResultInternalException) {
+                assert(timeoutPerIsSet);
+                failureString = timeoutString;
+            } catch (InvalidExplanationInternalException) {
+                assert(not getExplanation(explanations, idx).isVerified());
+                failureString = invalidString;
+                ++nInvalid;
+            }
         }
 
         if (not failureString) {
@@ -353,10 +395,13 @@ void Framework::Expand::operator()(Explanations & explanations, Network::Dataset
         }
         cinfo << std::endl;
 
-        resetClassification();
-        resetSampleDomain();
+        if (processing) {
+            resetClassification();
+            resetSampleDomain();
+            resetSampleModel();
+        }
 
-        resetSampleModel();
+        if (refinedOutput) { framework.networkPtr->setRounding(baseRoundingPlaces); }
 
         if (not printingTimes) { continue; }
 
@@ -583,11 +628,17 @@ void Framework::Expand::assertClassification(Network::Classification const & cls
 
     auto const & label = cls.label;
 
-    constexpr Float zero = 0;
+    // If the network is rounded, the other classes must not even reach the class within the rounding error,
+    // otherwise they could reach it in the original network
+    Float const margin = network.getOutputRoundingError();
+    assert(margin >= 0);
 
     assert(network.nClasses() >= 2);
     if (network.nClasses() > 2) {
-        verifierPtr->addClassificationConstraint(label, zero);
+        // o_i - o_c >= -differenceMargin
+        Float const differenceMargin = network.getOutputDifferenceRoundingError();
+        assert(differenceMargin >= 0);
+        verifierPtr->addClassificationConstraint(label, -differenceMargin);
         return;
     }
 
@@ -595,12 +646,70 @@ void Framework::Expand::assertClassification(Network::Classification const & cls
     // The other class must not reach the class, i.e. the value must not reach 0 (non-strict also for label 1)
     assert(label == 0 || label == 1);
     if (label == 1) {
-        // >= 0 --> <= 0
-        verifierPtr->addUpperBound(outputLayerIndex, 0, zero);
+        // >= 0 --> <= margin
+        verifierPtr->addUpperBound(outputLayerIndex, 0, margin);
     } else {
-        // < 0 --> >= 0
-        verifierPtr->addLowerBound(outputLayerIndex, 0, zero);
+        // < 0 --> >= -margin
+        verifierPtr->addLowerBound(outputLayerIndex, 0, -margin);
     }
+}
+
+namespace {
+    // The distance of the output from the decision boundary: of the value from 0 (binary), resp. of the class from
+    // the closest other class
+    Network::Float outputMargin(Network const & network, Network::Output const & output) {
+        auto const & values = output.values;
+        if (network.nClasses() == 2) {
+            assert(values.size() == 1);
+            return std::abs(values.front());
+        }
+
+        auto const label = output.classification.label;
+        Network::Float margin = std::numeric_limits<Network::Float>::infinity();
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            if (i != label) { margin = std::min(margin, values[label] - values[i]); }
+        }
+        return margin;
+    }
+
+    // The rounding error that applies to outputMargin
+    Float outputMarginRoundingError(Network const & network) {
+        if (network.nClasses() == 2) { return network.getOutputRoundingError(); }
+        return network.getOutputDifferenceRoundingError();
+    }
+} // namespace
+
+bool Framework::Expand::withinOutputRoundingError(Network::Output const & output) const {
+    auto const & network = framework.getNetwork();
+    if (not network.isRounded()) { return false; }
+
+    return outputMargin(network, output) <= outputMarginRoundingError(network);
+}
+
+Network::Output Framework::Expand::refineNetworkRounding(Network::Sample const & sample) {
+    auto & network = *framework.networkPtr;
+    assert(network.isRounded());
+    std::size_t const exactPlaces = network.getExactRoundingPlaces();
+    std::size_t places = *network.getRoundingPlaces();
+
+    // Each binary place halves the unit of the rounding, and roughly also the error, so the places are estimated from
+    // the ratio of the error and the margin, and checked by the (cached) bounds of the error; at least twice the error
+    // to also cover the inaccuracy of the evaluation in floats, at worst the original network
+    while (true) {
+        auto output = network.evaluate(sample, {.storeHiddenNeuronValues = true});
+        Float const margin = outputMargin(network, output);
+        Float const error = outputMarginRoundingError(network);
+        if (margin > 2 * error) { return output; }
+        if (not(margin > 0) or places >= exactPlaces) { break; }
+
+        auto const step = static_cast<std::size_t>(std::max(1., std::ceil(std::log2(4 * error / margin))));
+        places += step;
+        if (places >= exactPlaces) { break; }
+        network.setRounding(places);
+    }
+
+    network.setRounding(std::nullopt);
+    return network.evaluate(sample, {.storeHiddenNeuronValues = true});
 }
 
 void Framework::Expand::resetClassification() {

@@ -4,6 +4,7 @@
 #include <spexplain/framework/explanation/Explanation.h>
 #include <spexplain/network/Dataset.h>
 #include <spexplain/network/Network.h>
+#include <spexplain/common/String.h>
 
 #include <algorithm>
 #include <cctype>
@@ -140,6 +141,13 @@ void printUsage(char * const argv[], std::ostream & os = std::cout) {
                          "Restrict each explanation to the box around the sample of the radius given as a fraction of "
                          "the domain of each feature (relative, not absolute; L-inf, opensmt only); the box is part of "
                          "the explanation");
+    printUsageLongOptRow(os, "round-network", "<tolerance>",
+                         "Round the weights and biases to the fewest binary places within the absolute tolerance "
+                         "(opensmt only); the classification is then asserted with a sound margin wrt. the original "
+                         "network");
+    printUsageLongOptRow(os, "round-network-fallback", "refine|skip",
+                         "For the samples whose output is within the margin, refine the rounding (default; up to the "
+                         "original network) or skip them");
     printUsageLongOptRow(
         os, "fix-default-sample-neuron-activations", "all|none|[in]active",
         "Set default fixing of given sample-based neuron activations (default: "s +
@@ -209,6 +217,8 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
     constexpr int encodingReluLowerBoundsLongOpt = 15;
     constexpr int allowNeuronVarsInExplanationsLongOpt = 16;
     constexpr int domainEpsilonLongOpt = 17;
+    constexpr int roundNetworkLongOpt = 18;
+    constexpr int roundNetworkFallbackLongOpt = 19;
 
     struct ::option longOptions[] = {
         {"help", no_argument, nullptr, 'h'},
@@ -227,6 +237,8 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
         {"allow-neuron-vars-in-explanations", required_argument, &selectedLongOpt,
          allowNeuronVarsInExplanationsLongOpt},
         {"domain-epsilon", required_argument, &selectedLongOpt, domainEpsilonLongOpt},
+        {"round-network", required_argument, &selectedLongOpt, roundNetworkLongOpt},
+        {"round-network-fallback", required_argument, &selectedLongOpt, roundNetworkFallbackLongOpt},
         {"fix-default-sample-neuron-activations", required_argument, &selectedLongOpt,
          fixDefaultSampleNeuronActivationsLongOpt},
         {"guide-default-sample-neuron-activations", required_argument, &selectedLongOpt,
@@ -333,6 +345,28 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
                         }
                         // The box of the whole domain is redundant: the same as without the option
                         if (epsilon < 1) { config.setDomainEpsilon(epsilon); }
+                        break;
+                    }
+                    case roundNetworkLongOpt: {
+                        assert(hasArgument);
+                        auto const tolerance = spexplain::decimalToFloat(optargStr);
+                        if (not(tolerance > 0)) {
+                            throw std::invalid_argument{"Expected a positive tolerance, got: "s +
+                                                        std::string{optargStr}};
+                        }
+                        config.setNetworkRoundingTolerance(tolerance);
+                        break;
+                    }
+                    case roundNetworkFallbackLongOpt: {
+                        assert(hasArgument);
+                        using Fallback = spexplain::Framework::Config::NetworkRoundingFallback;
+                        if (optargStr == "refine") {
+                            config.setNetworkRoundingFallback(Fallback::refine);
+                        } else if (optargStr == "skip") {
+                            config.setNetworkRoundingFallback(Fallback::skip);
+                        } else {
+                            throw std::invalid_argument{"Expected refine or skip, got: "s + std::string{optargStr}};
+                        }
                         break;
                     }
                     case fixDefaultSampleNeuronActivationsLongOpt:
@@ -465,6 +499,25 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
     return std::nullopt;
 }
 
+void roundNetwork(spexplain::Network & network, spexplain::Framework::Config const & config) {
+    auto const optTolerance = config.getNetworkRoundingTolerance();
+    if (not optTolerance) { return; }
+
+    std::size_t const places = spexplain::Network::roundingPlacesWithin(*optTolerance);
+    network.setRounding(places);
+    if (not config.isQuiet()) {
+        // The exact decimals of the margins (cf. floatToDecimalString)
+        std::cout << "Rounded the network with tolerance " << *optTolerance << " (" << places
+                  << " binary places), the error of the outputs is at most "
+                  << spexplain::floatToDecimalString(network.getOutputRoundingError());
+        if (network.nOutputs() > 1) {
+            std::cout << ", of their differences "
+                      << spexplain::floatToDecimalString(network.getOutputDifferenceRoundingError());
+        }
+        std::cout << '\n';
+    }
+}
+
 int mainExplain(int argc, char * argv[], int i, int nArgs) {
     assert(nArgs >= 1);
 
@@ -490,6 +543,7 @@ int mainExplain(int argc, char * argv[], int i, int nArgs) {
     spexplain::Framework::Config config;
 
     if (auto optRet = getOpts(argc, argv, config, *networkPtr, &explanationsFn)) { return *optRet; }
+    roundNetwork(*networkPtr, config);
 
     std::istringstream strategiesSpecIss{std::string{strategiesSpec}};
     spexplain::Framework framework{config, std::move(networkPtr), strategiesSpecIss};
@@ -514,6 +568,7 @@ int mainDumpPsi(int argc, char * argv[], int i, [[maybe_unused]] int nArgs) {
     spexplain::Framework::Config config;
 
     if (auto optRet = getOpts(argc, argv, config, *networkPtr)) { return *optRet; }
+    roundNetwork(*networkPtr, config);
 
     if (config.getDomainEpsilon() and not config.isQuiet()) {
         std::cerr << "Warning: --domain-epsilon has no effect on dump-psi (no samples)\n";
