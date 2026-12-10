@@ -49,8 +49,11 @@ compliant compiler and the following tools, libraries and headers installed:
 
  - CMake, GNU Make, git (fetches OpenSMT2), bison, flex
  - gmp
+ - [Protocol Buffers](https://protobuf.dev), the library and `protoc` (for networks in the ONNX format;
+   if it is not found, it is downloaded and built from source, see `FETCH_PROTOBUF` in `CMakeLists.txt`)
  - for `make marabou` additionally wget and the Python 3 headers
-   (Marabou downloads and builds its own versions of Boost, OpenBLAS and protobuf)
+   (Marabou downloads and builds its own versions of Boost, OpenBLAS and protobuf,
+   and its protobuf is then used instead of the system one)
 
 Running the tool by `./spexplain` (see [Running the tool](#running-the-tool)) requires Python 3 and,
 depending on the action:
@@ -123,17 +126,7 @@ make marabou
 which will by default use `build-marabou` build directory.
 To make the corresponding debug type, use `make marabou-debug`.
 
-In order to also process networks in the [ONNX](https://onnx.ai) format (e.g., convolutional networks), run
-```
-make onnx
-```
-which builds a separate engine into the `build-onnx` build directory.
-This engine is less trusted than the default one:
-it is the frozen version used in the previous experiments with ONNX networks (the git tag `onnx-engine-v1`).
-It requires [Protocol Buffers](https://protobuf.dev) (installed on the system, or it is built from source).
-To make the corresponding debug type, use `make onnx-debug`.
-
-In order to build all types, run `make all` (it does not include `make onnx`).
+In order to build all types, run `make all`.
 
 ### Clearing the build
 
@@ -143,7 +136,7 @@ make clean
 ```
 (or `make clean-release`) and then built again with `make` (or `make release`).
 In the case of debug mode, one must run `make clean-debug` and `make debug`.
-It works the same way with `*-marabou*` and `*-onnx*`.
+It works the same way with `*-marabou*`.
 To remove all, run `make clean-all`.
 
 ### Examples
@@ -195,8 +188,7 @@ or that selects or limits what is processed or listed, is an error if it does no
 The actions `explain` and `dump-psi` are implemented by the Explanation Computation Engine,
 the executable `engine` in the build directory (e.g., `./build/engine`),
 which `./spexplain` runs with the forwarded arguments.
-By default, `./build/engine` is used, or `./build-marabou/engine` if the verifier `marabou` is selected,
-or `./build-onnx/engine` if the network is in the ONNX format;
+By default, `./build/engine` is used, or `./build-marabou/engine` if the verifier `marabou` is selected;
 this can be overridden by the option `--engine <path>` or the environment variable `SPEXPLAIN_ENGINE`.
 Running `./spexplain explain --help` also prints the help message of the engine:
 
@@ -206,6 +198,7 @@ ACTIONS: [explain] dump-psi
 ARGS:
     explain:    <nn_model_fn> <dataset_fn> [<exp_strategies_spec>]
     dump-psi:   <nn_model_fn>
+<nn_model_fn>: a network in the NNet format (*.nnet) or in the ONNX format (*.onnx)
 STRATEGIES SPEC: '<spec1>[; <spec2>]...'
 Each spec: '<name>[ <param>[, <param>]...]'
 Strategies and possible parameters:
@@ -230,9 +223,21 @@ provided by the option `--input-explanations`.
 
 The action requires the following arguments:
 * `<nn_model_fn>`:
-Filename to the model, that is, a neural network classifier. The main supported file format is [NNet](https://github.com/sisl/NNet) that specifies a fully connected feedforward ReLU network.
-Networks in the [ONNX](https://onnx.ai) format (e.g., convolutional networks) are processed by the less trusted engine from `make onnx` (see above).
+Filename to the model, that is, a neural network classifier,
+in the [NNet](https://github.com/sisl/NNet) format (`.nnet`), which specifies a fully connected feedforward ReLU network,
+or in the [ONNX](https://onnx.ai) format (`.onnx`), e.g., a convolutional network.
+An ONNX network must be a chain of operators from its single input to its single output;
+the supported operators are Gemm, MatMul, Conv, AveragePool, MaxPool, BatchNormalization,
+Add, Sub, Mul and Div by constants, Transpose, ReLU,
+the operators that do not change the values (e.g., Identity, Dropout, Flatten, Reshape),
+and a trailing Sigmoid (which is dropped); any other operator is an error.
+The verifier `marabou` supports only fully connected networks.
+A binary classifier has a single output, and its class is 1 if the output is non-negative.
 An example can be found in `./data/models/toy.nnet`.
+The input domain of the network is given by the NNet file, or it is `[0,1]` for each feature of an ONNX network;
+it can be replaced by the options `--domain-min` and `--domain-max`
+(a comma-separated value per feature, or a single value for all features).
+A sample point outside the input domain is an error.
 * `<dataset_fn>`:
 Filename to the dataset, that is, a collection of sample points with the expected classification outcomes,
 in the CSV format with comma-separated values:
