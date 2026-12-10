@@ -317,7 +317,7 @@ Handwritten digits, greyscale.
 
 - **Input:** `1×28×28`, pixel values in `[0,1]`
 - **Classes:** 10
-- **Files:** `data/models/mnist/cnn-bench/<id>.onnx` and `<id>.pth`
+- **Files:** `data/models/mnist/cnn/<id>.onnx` and `<id>.pth`
 
 ### Wide -- no pooling
 
@@ -923,7 +923,7 @@ German traffic signs, resized to 32×32. The only 43-class family.
 
 - **Input:** `3×32×32`, pixel values in `[0,1]`
 - **Classes:** 43
-- **Files:** `data/models/gtsrb/cnn-bench/<id>.onnx` and `<id>.pth`
+- **Files:** `data/models/gtsrb/cnn/<id>.onnx` and `<id>.pth`
 
 ### Wide -- no pooling
 
@@ -1529,7 +1529,7 @@ Natural images across 10 object classes.
 
 - **Input:** `3×32×32`, pixel values in `[0,1]`
 - **Classes:** 10
-- **Files:** `data/models/cifar/cnn-bench/<id>.onnx` and `<id>.pth`
+- **Files:** `data/models/cifar/cnn/<id>.onnx` and `<id>.pth`
 
 ### Wide -- no pooling
 
@@ -2135,7 +2135,7 @@ The 10-class ImageNet subset from fast.ai, resized so the shorter side is 72 the
 
 - **Input:** `3×64×64`, pixel values in `[0,1]`
 - **Classes:** 10
-- **Files:** `data/models/imagenette/cnn-bench/<id>.onnx` and `<id>.pth`
+- **Files:** `data/models/imagenette/cnn/<id>.onnx` and `<id>.pth`
 
 ### Wide -- no pooling
 
@@ -2466,9 +2466,9 @@ only — their ReLU count equals the strided twin's, so the solver's case splits
 
 ## Provenance
 
-- **Generated from:** `data/models/{mnist,gtsrb,cifar,imagenette}/cnn-bench/*.onnx`, read with
+- **Generated from:** `data/models/{mnist,gtsrb,cifar,imagenette}/cnn/*.onnx`, read with
   `onnx.shape_inference` and walked node by node.
-- **Cross-checked against:** each dataset's `cnn-bench/manifest.csv`. All 84 models agree on
+- **Cross-checked against:** each dataset's `cnn/manifest.csv`. All 84 models agree on
   parameters, ReLU neurons and pool neurons.
 - **Architecture source:** [`python_scripts/cnn_bench/archs.py`](../../python_scripts/cnn_bench/README.md);
   the id list is read from `archs.FAMILY`, so this file follows the grid automatically.

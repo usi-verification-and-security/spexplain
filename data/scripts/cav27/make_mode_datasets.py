@@ -14,7 +14,7 @@ The neuron activations of the samples (used by the hybrid variant) are indexed b
 of the dataset, so they are renumbered for every mode dataset as well:
 data/neuron_activations/<name>/s100_scaled_<mode>/<name>_<width>x<depth>.txt
 and, for the CNN (ONNX) models of the benchmark:
-data/neuron_activations/<name>/cnn-bench/s100_scaled_<mode>/<id>.txt
+data/neuron_activations/<name>/cnn/s100_scaled_<mode>/<id>.txt
 All blocks of an original sample are kept, also when a file lists it more than once,
 and a sample without a block has none, so the activations behave as with the original dataset.
 
@@ -31,7 +31,7 @@ DATASETS_DIR = DATA_DIR / 'datasets'
 ACTIVATIONS_DIR = DATA_DIR / 'neuron_activations'
 MAP_FILE = DATASETS_DIR / 'mode_sample_maps.csv'
 ## The CNN (ONNX) models, data/models/<name>/<CNN_MODEL_SET>/<id>.onnx
-CNN_MODEL_SET = 'cnn-bench'
+CNN_MODEL_SET = 'cnn'
 
 SEED = 2027
 ## A separate generator for the samples that long adds to short, so that adding them

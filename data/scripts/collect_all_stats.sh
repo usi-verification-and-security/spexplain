@@ -10,7 +10,7 @@
 ## The header line is the path relative to the explanations root, without the sampling directory
 ## (the parent of the variant, e.g. s100_scaled or test100), e.g.:
 ##   cifar/50x1/s100_scaled/naive               -> cifar 50x1 naive
-##   gtsrb/cnn-bench/P4/s100_scaled/hybrid/Sn20 -> gtsrb cnn-bench P4 hybrid Sn20
+##   gtsrb/cnn/P4/s100_scaled/hybrid/Sn20 -> gtsrb cnn P4 hybrid Sn20
 ##
 ## USAGE: collect_all_stats.sh [<output_dir>] [<experiments_spec>] [<filter_regex>]
 ##   defaults: stats, itp, /itp_a

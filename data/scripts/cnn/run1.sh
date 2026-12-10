@@ -5,7 +5,7 @@
 ## Same arguments, output layout, variants, neuron-activation files, SRC_EXPERIMENT chaining and
 ## TIMEOUT/TIMEOUT_PER handling as `../run1.sh`. The differences are:
 ##   * uses `lib/run` of this directory (the frozen engine for ONNX networks and its variants;
-##     models may live in subdirectories, e.g. models/mnist/cnn-bench/S1.onnx),
+##     models may live in subdirectories, e.g. models/mnist/cnn/S1.onnx),
 ##   * invokes the `explain-onnx` action instead of the default `explain`,
 ##   * passes the ONNX-only `--input-min`/`--input-max` (and optionally `--drop-sigmoid`).
 

@@ -3,7 +3,7 @@
 #   <stats_dir>   directory with the <task>_cnn.txt stats files, e.g. stats/short
 #   <output_dir>  directory for the CSV tables of the stats and the PDF plots (default: <stats_dir>),
 #                 named performance-plots_<task>_cnn.csv and performance-plots_<plot>.pdf
-# One plot per CNN model family, PAR-2 over the #ReLUs of the models (from data/models/<task>/cnn-bench/manifest.csv).
+# One plot per CNN model family, PAR-2 over the #ReLUs of the models (from data/models/<task>/cnn/manifest.csv).
 # Tasks without a stats file and families without results are left out.
 import os
 import re
@@ -61,12 +61,12 @@ model_groups = {
 }
 
 
-# Number of ReLU neurons per model, read from each task's cnn-bench manifest (differs per dataset)
+# Number of ReLU neurons per model, read from each task's cnn manifest (differs per dataset)
 models_dir = os.path.join(here, '..', '..', '..', 'models')
 
 
 def read_relu_counts(task):
-    manifest = pd.read_csv(os.path.join(models_dir, task, 'cnn-bench', 'manifest.csv'))
+    manifest = pd.read_csv(os.path.join(models_dir, task, 'cnn', 'manifest.csv'))
     return dict(zip(manifest['id'], manifest['relu_neurons']))
 
 

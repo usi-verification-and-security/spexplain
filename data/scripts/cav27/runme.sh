@@ -64,12 +64,12 @@
 ##   full      dataset <name>_s100_scaled.csv (100 samples); everything
 ## smoke, short and long leave out the deep models where naive or guide-all mostly times out.
 ## CNN (ONNX) models, as jobs of the same queue, in every mode (see CNN_* in lib/modes.sh):
-##   mnist, cifar and gtsrb (smoke: mnist only), models/<name>/cnn-bench/{NS,NAB}1-6.onnx
+##   mnist, cifar and gtsrb (smoke: mnist only), models/<name>/cnn/{NS,NAB}1-6.onnx
 ##   (smoke: up to NS3 and NAB3), and in long and full also {S,AB}1-6.onnx,
 ##   naive/guide-all/fix-all/hybrid (smoke: no naive),
 ##   itp_aweak_bstrong; the dataset and the timeouts of the mode, as for the .nnet models.
 ##   They run cnn/run1.sh with the engine of 'make onnx' (build-onnx/engine), and the results go to
-##   data/explanations/<name>/cnn-bench/<id>/<dataset>/<variant>/.
+##   data/explanations/<name>/cnn/<id>/<dataset>/<variant>/.
 ## The results go to data/explanations/<name>/<width>x<depth>/<dataset>/<variant>/,
 ## e.g. s100_scaled_short. The smaller datasets, the maps of their samples to the original ones
 ## (data/datasets/mode_sample_maps.csv) and their neuron activations are made by make_mode_datasets.py.

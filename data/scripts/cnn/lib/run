@@ -5,7 +5,7 @@
 ##   * runs the frozen engine for ONNX networks (`build-onnx/engine`, see `make onnx`)
 ##     with the variants of these experiments (`spec/variants` in this directory),
 ##   * relaxes the model/dataset type check of `set_output_dir_from_model_dataset`, so that ONNX
-##     models may live in subdirectories (e.g. models/mnist/cnn-bench/S1.onnx pairs with
+##     models may live in subdirectories (e.g. models/mnist/cnn/S1.onnx pairs with
 ##     datasets/mnist/mnist_test100.csv),
 ##   * resolves the per-feature input domain bounds that ONNX models do not carry themselves
 ##     (`set_input_bounds`), and

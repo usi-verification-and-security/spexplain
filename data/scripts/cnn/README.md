@@ -18,7 +18,7 @@ They take the same arguments and environment variables (including `VARIANT`/`VAR
 They run the `explain-onnx` action instead of `explain`.
 
 Two things differ from the `.nnet` scripts:
-* The model may live in a subdirectory of the dataset type. For example, `models/mnist/cnn-bench/S1.onnx` pairs with `datasets/mnist/mnist_s100_scaled.csv` and writes to `explanations/mnist/cnn-bench/S1/s100_scaled/<variant>`. Only the top-level type (`mnist`) has to match.
+* The model may live in a subdirectory of the dataset type. For example, `models/mnist/cnn/S1.onnx` pairs with `datasets/mnist/mnist_s100_scaled.csv` and writes to `explanations/mnist/cnn/S1/s100_scaled/<variant>`. Only the top-level type (`mnist`) has to match.
 * ONNX files carry no input domain, so the bounds are resolved in this order:
   1. `INPUT_MIN`/`INPUT_MAX`, either one number for every feature or a comma-separated value per feature;
   2. the model's entry in `MODELS_DATASETS2_SPEC` (default `spec/models_datasets` of this folder);
@@ -30,7 +30,7 @@ Further ONNX-only variables:
 
 In directory `data/`:
 ```
-M=(models/mnist/cnn-bench/{S1,NS1}.onnx)
+M=(models/mnist/cnn/{S1,NS1}.onnx)
 INPUT_MIN=0 INPUT_MAX=1 VARIANTS_SPEC=neuron_activations ./scripts/cnn/run-experiments.sh ${M[@]/%/ datasets/mnist/mnist_s100_scaled.csv} plain_itp 10
 ```
 

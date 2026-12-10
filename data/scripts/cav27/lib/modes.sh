@@ -147,7 +147,7 @@ STATS_FILTER=${STATS_FILTER:-'^[^/]+/[^/]+/(naive|guide-all|fix-all|hybrid)/itp_
 ## engine for ONNX networks (make onnx) by ../cnn/run1.sh, on the same datasets and with the same
 ## timeouts as the .nnet models of the benchmark (mode_dataset, mode_timeout_per)
 CNN_NAMES=(mnist cifar gtsrb)
-CNN_MODEL_SET=cnn-bench
+CNN_MODEL_SET=cnn
 ## S and AB only in long and full (is_cnn_excluded)
 CNN_FAMILIES=(NS NAB S AB)
 CNN_DEPTHS=(1 2 3 4 5 6)
