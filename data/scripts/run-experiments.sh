@@ -14,6 +14,7 @@ function usage {
     printf "\nOPTIONS:\n"
     printf "\t-h\t\tDisplay help message and exit\n"
     printf "\t-n\t\tDry mode - only print what would have been run\n"
+    printf "\nThe environment of run1.sh (e.g. DOMAIN_MIN, DOMAIN_MAX, SHUFFLE_SAMPLES) applies to every experiment.\n"
 
     [[ -n $1 ]] && exit $1
 }
@@ -79,6 +80,8 @@ export EXPERIMENT_NAMES_VAR
 (( $DRY_RUN )) && printf "DRY RUN - only printing what would be run\n\n"
 
 [[ -n $OPTIONS ]] && export OPTIONS
+## The environment of run1.sh must reach it through `parallel`
+export DOMAIN_MIN DOMAIN_MAX SHUFFLE_SAMPLES
 
 if [[ -n $VARIANTS_SPEC ]]; then
     read_variants_spec "$VARIANTS_SPEC" || usage $? >&2

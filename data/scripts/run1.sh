@@ -6,6 +6,12 @@ source "$SCRIPTS_DIR/lib/run"
 
 function usage {
     printf "USAGE: %s <nn_model_fn> <dataset_fn> <exp_strategies_spec> [<name>] [<max_samples>] <args>...\n" "$0"
+    printf "\nENVIRONMENT (among others):\n"
+    printf "\tDOMAIN_MIN, DOMAIN_MAX\tInput domain bounds, passed as --domain-min/--domain-max: one number for all\n"
+    printf "\t\t\t\tfeatures, or one per feature (comma-separated). Default: the bounds of the\n"
+    printf "\t\t\t\tNNet file, [0,1] for ONNX\n"
+    printf "\tSHUFFLE_SAMPLES\t\tSet to 0 to take the first <max_samples> samples instead of a\n"
+    printf "\t\t\t\t(seeded) shuffled subset (default: 1)\n"
 
     [[ -n $1 ]] && exit $1
 }
@@ -64,9 +70,13 @@ options=(
     --format=smtlib2
 )
 
+[[ -n $DOMAIN_MIN ]] && options+=(--domain-min=$DOMAIN_MIN)
+[[ -n $DOMAIN_MAX ]] && options+=(--domain-max=$DOMAIN_MAX)
+
 [[ -n $MAX_SAMPLES ]] && {
     OUTPUT_DIR+=/$MAX_SAMPLES_NAME
-    options+=(--shuffle-samples --max-samples=$MAX_SAMPLES)
+    (( ${SHUFFLE_SAMPLES:-1} )) && options+=(--shuffle-samples)
+    options+=(--max-samples=$MAX_SAMPLES)
 }
 
 [[ -n $TIMEOUT_PER ]] && {

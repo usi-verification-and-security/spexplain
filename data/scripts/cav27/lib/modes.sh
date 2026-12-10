@@ -143,20 +143,19 @@ function is_excluded {
 ## naive, guide-all, fix-all and hybrid, the itp experiments only (no unsat cores)
 STATS_FILTER=${STATS_FILTER:-'^[^/]+/[^/]+/(naive|guide-all|fix-all|hybrid)/itp_'}
 
-## The CNN (ONNX) models data/models/<name>/<CNN_MODEL_SET>/<family><depth>.onnx, run with the frozen
-## engine for ONNX networks (make onnx) by ../cnn/run1.sh, on the same datasets and with the same
-## timeouts as the .nnet models of the benchmark (mode_dataset, mode_timeout_per)
+## The CNN (ONNX) models data/models/<name>/<CNN_MODEL_SET>/<family><depth>.onnx, run on the same
+## datasets and with the same timeouts as the .nnet models of the benchmark (mode_dataset, mode_timeout_per)
 CNN_NAMES=(mnist cifar gtsrb)
 CNN_MODEL_SET=cnn
 ## S and AB only in long and full (is_cnn_excluded)
 CNN_FAMILIES=(NS NAB S AB)
 CNN_DEPTHS=(1 2 3 4 5 6)
-## The variants are of ../cnn/spec/variants/all, the experiments of EXPERIMENTS_SPEC
+## The variants are of ../spec/variants/all, the experiments of EXPERIMENTS_SPEC
 CNN_VARIANTS=(naive guide-all fix-all hybrid)
 CNN_EXPERIMENTS=(itp_aweak_bstrong)
 ## All CNN-bench models take pixels in [0,1]; exported for the jobs of GNU parallel
-export CNN_INPUT_MIN=0
-export CNN_INPUT_MAX=1
+export CNN_DOMAIN_MIN=0
+export CNN_DOMAIN_MAX=1
 
 ## Sets MODE_CNN_VARIANTS and MODE_CNN_EXPERIMENTS of the mode
 function set_cnn_mode {

@@ -68,8 +68,7 @@
 ##   (smoke: up to NS3 and NAB3), and in long and full also {S,AB}1-6.onnx,
 ##   naive/guide-all/fix-all/hybrid (smoke: no naive),
 ##   itp_aweak_bstrong; the dataset and the timeouts of the mode, as for the .nnet models.
-##   They run cnn/run1.sh with the engine of 'make onnx' (build-onnx/engine), and the results go to
-##   data/explanations/<name>/cnn/<id>/<dataset>/<variant>/.
+##   The results go to data/explanations/<name>/cnn/<id>/<dataset>/<variant>/.
 ## The results go to data/explanations/<name>/<width>x<depth>/<dataset>/<variant>/,
 ## e.g. s100_scaled_short. The smaller datasets, the maps of their samples to the original ones
 ## (data/datasets/mode_sample_maps.csv) and their neuron activations are made by make_mode_datasets.py.
@@ -522,18 +521,6 @@ function check_activations {
     return 1
 }
 
-## The CNN jobs need the frozen engine for ONNX networks; only a warning in a dry run
-function check_onnx_engine {
-    cut -f4 "$JOBS_TMP" | grep -q '\.onnx$' || return 0
-
-    local engine="$(dirname "$DATA_DIR")/build-onnx/engine"
-    [[ -x $engine ]] && return 0
-
-    printf "Missing the engine for ONNX networks: %s\nMake it with: make onnx\n" "$engine" >&2
-    [[ $DRY_RUN == 1 ]] && return 0
-    return 1
-}
-
 ## One job of the run action, or of run-verix-plus (the variant verix, the strategies are the epsilon)
 function run_job {
     local job_id="$1"
@@ -557,15 +544,11 @@ function run_job {
         [[ $experiment =~ _eps([0-9.]+)$ ]] &&
             options+=" --domain-epsilon $(awk -v p=${BASH_REMATCH[1]} 'BEGIN { print p/100 }')"
 
-        if [[ $model == *.onnx ]]; then
-            ## The frozen engine for ONNX networks, with ../cnn/spec/variants
-            VARIANT=$variant TIMEOUT_PER=$timeout_per OPTIONS=$options \
-                INPUT_MIN=$CNN_INPUT_MIN INPUT_MAX=$CNN_INPUT_MAX \
-                "$BASH" "$SCRIPTS_DIR/cnn/run1.sh" "$model" "$dataset" "$strategies" $experiment
-        else
-            VARIANT=$variant TIMEOUT_PER=$timeout_per OPTIONS=$options \
-                "$BASH" "$SCRIPTS_DIR/run1.sh" "$model" "$dataset" "$strategies" $experiment
-        fi
+        ## ONNX models carry no input domain
+        local domain_min= domain_max=
+        [[ $model == *.onnx ]] && domain_min=$CNN_DOMAIN_MIN domain_max=$CNN_DOMAIN_MAX
+        VARIANT=$variant TIMEOUT_PER=$timeout_per OPTIONS=$options DOMAIN_MIN=$domain_min DOMAIN_MAX=$domain_max \
+            "$BASH" "$SCRIPTS_DIR/run1.sh" "$model" "$dataset" "$strategies" $experiment
     fi
 
     case $? in
@@ -590,7 +573,6 @@ function action_run {
 
     print_estimate
     check_activations || exit 1
-    check_onnx_engine || exit 1
 
     run_jobs "${LOG_DIR:-$DATA_DIR/logs/cav27/$MODE}"
 }

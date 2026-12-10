@@ -37,12 +37,13 @@ function set_output_dir_from_model_dataset {
     local dataset_type=$(dirname "$DATASET")
     dataset_type="${dataset_type#*datasets/}"
 
-    [[ $model_type == $dataset_type ]] || {
+    ## Only the top-level types have to match: a model may live in a subdirectory of its type,
+    ## e.g. models/mnist/cnn/S1.onnx pairs with datasets/mnist/mnist_s100_scaled.csv
+    local type_base=${model_type%%/*}
+    [[ $type_base == ${dataset_type%%/*} ]] || {
         printf "Mismatch between model and dataset type:\n%s != %s\n" "$model_type" "$dataset_type" >&2
         return 3
     }
-
-    local type_base=${model_type%%/*}
 
     local model_base="${MODEL/models/explanations}"
     model_base="${model_base%.*}"
