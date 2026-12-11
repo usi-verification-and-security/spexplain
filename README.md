@@ -402,6 +402,15 @@ Multiple explanations files are supported as in `fspace`.
 The sample point is titled `sample <idx>`, and the points by the labels of the explanations as in `fspace`
 (`explanation` by default), with the kinds of the points of `norm` (only the kinds for a single explanations file
 without `--labels`); the explanations `<null>` are shown empty.
+With `--show` and a single explanations file, the shown sample point is interactive (the stored image is not):
+a slider moves it along the segments toward the points, to the left toward the first one
+and to the right toward the second one (only to the right with a single point).
+With more points, a selector on each side of the slider chooses its point.
+The explanation is convex, so all of these points are in the explanation and keep the class.
+The slider snaps to the sample point near the middle, and the button `sample` returns to it.
+With the option `--model <nn_model_fn>`, the title of the point also shows its class computed by the classifier
+and the probability of the class (the softmax of the outputs, or the sigmoid of a single output);
+a class different from the class of the sample point is shown in red with a warning.
 * `mathexpr`:
 Shows an explanation that is a conjunction of linear constraints,
 e.g., an interval explanation (including a point extracted by `norm`), a segment, or a bounded plane,
