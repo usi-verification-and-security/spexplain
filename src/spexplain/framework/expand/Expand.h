@@ -122,9 +122,9 @@ protected:
     void printProgress(std::ostream &, Network::Dataset const &, Sample::Idx,
                        std::string_view caption = "sample") const;
 
-    void printStatsOf(Explanation const &, Network::Dataset const &, Sample::Idx) const;
+    void printStatsOf(Explanation const &, std::size_t nFeatures, Network::Dataset const &, Sample::Idx) const;
     void printStatsHeadOf(Network::Dataset const &, Sample::Idx) const;
-    void printStatsBodyOf(Explanation const &) const;
+    void printStatsBodyOf(Explanation const &, std::size_t nFeatures) const;
 
     Framework & framework;
 

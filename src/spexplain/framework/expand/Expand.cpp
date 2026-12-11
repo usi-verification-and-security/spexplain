@@ -325,12 +325,14 @@ void Framework::Expand::operator()(Explanations & explanations, Network::Dataset
         }
 
         if (not failureString) {
+            // The scope constraints do not count towards the features of the explanation
+            std::size_t const nFeatures = getExplanation(explanations, idx).varSize();
             postprocessExplanation(explanations, idx);
 
             auto & explanation = getExplanation(explanations, idx);
             cinfo << "done";
             //+ get rid of the conditionals
-            if (printingStats) { printStatsOf(explanation, data, idx); }
+            if (printingStats) { printStatsOf(explanation, nFeatures, data, idx); }
             if (printingExplanations) {
                 explanation.print(cexp);
                 cexp << std::endl;
@@ -634,11 +636,11 @@ void Framework::Expand::printProgress(std::ostream & os, Network::Dataset const 
     os << caption << " [" << idx + 1 << '/' << dataSize << ']';
 }
 
-void Framework::Expand::printStatsOf(Explanation const & explanation, Network::Dataset const & data,
-                                     Sample::Idx idx) const {
+void Framework::Expand::printStatsOf(Explanation const & explanation, std::size_t nFeatures,
+                                     Network::Dataset const & data, Sample::Idx idx) const {
 
     printStatsHeadOf(data, idx);
-    printStatsBodyOf(explanation);
+    printStatsBodyOf(explanation, nFeatures);
 }
 
 void Framework::Expand::printStatsHeadOf(Network::Dataset const & data, Sample::Idx idx) const {
@@ -658,7 +660,7 @@ void Framework::Expand::printStatsHeadOf(Network::Dataset const & data, Sample::
     cstats << "#checks: " << verifierPtr->getChecksCount() << '\n';
 }
 
-void Framework::Expand::printStatsBodyOf(Explanation const & explanation) const {
+void Framework::Expand::printStatsBodyOf(Explanation const & explanation, std::size_t nFeatures) const {
     auto & print = framework.getPrint();
     assert(not print.ignoringStats());
     auto & cstats = print.stats();
@@ -674,7 +676,8 @@ void Framework::Expand::printStatsBodyOf(Explanation const & explanation) const 
     std::size_t const termSize = explanation.termSize();
     assert(termSize > 0);
 
-    cstats << "#features: " << expVarSize << '/' << varSize << std::endl;
+    assert(nFeatures <= expVarSize);
+    cstats << "#features: " << nFeatures << '/' << varSize << std::endl;
 
     assert(not explanation.supportsVolume() or explanation.getRelativeVolumeSkipFixed() > 0);
     assert(explanation.getRelativeVolumeSkipFixed() <= 1);
