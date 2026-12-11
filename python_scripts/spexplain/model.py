@@ -40,3 +40,13 @@ class Model:
         if values.shape[1] == 1:
             return (values[:, 0] >= 0).astype(int)
         return np.argmax(values, axis=1)
+
+    def probabilities(self, X):
+        """The probabilities of all the classes of the samples given by the rows of X:
+        the sigmoid of a single output, otherwise the softmax of the outputs."""
+        values = self.outputs(X)
+        if values.shape[1] == 1:
+            p = 1 / (1 + np.exp(-values[:, 0]))
+            return np.stack([1 - p, p], axis=1)
+        exps = np.exp(values - values.max(axis=1, keepdims=True))
+        return exps / exps.sum(axis=1, keepdims=True)

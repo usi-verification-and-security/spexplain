@@ -211,7 +211,8 @@ def make_parser():
                         help='CSV file with the domains of the features in the real units (columns Min, Max, '
                              'optionally Var, Feature), only for the outputs of fspace and mathexpr')
     parser.add_argument('--model', metavar='<nn_model_fn>',
-                        help='the classifier in the NNet format, for the decision regions of fspace')
+                        help='the classifier in the NNet format, for the decision regions of fspace '
+                             'and the classes of the shown points of pixel')
     #+ extend or replace by a CSV file with the classes, as for --visualization-domains
     parser.add_argument('--class-labels', metavar='<label>[,<label>]...',
                         help="labels of all the classes (default: from the header of the dataset separated by '|', "
@@ -315,6 +316,8 @@ def main(args):
     multiple = len(explanations_files) > 1
     if multiple and not (fspace_visualization or pixel_visualization) and not use_samples_only:
         raise Error('Multiple explanations are supported only with the visualizations fspace and pixel')
+    if multiple and pixel_visualization and opts.show and not use_samples_only:
+        warn('The visualization pixel is not interactive with multiple explanations files yet (--show)')
     if multiple and opts.output_explanations is not None and not use_samples_only:
         raise Error('Option --output-explanations requires a single explanations file')
     if opts.labels is not None and not ((fspace_visualization or pixel_visualization) and not use_samples_only):
@@ -400,8 +403,11 @@ def main(args):
     if not fspace_visualization and opts.class_labels is not None:
         warn('Option --class-labels is ignored without the visualization fspace')
         opts.class_labels = None
-    if not fspace_visualization and opts.model is not None:
-        warn('Option --model is ignored without the visualization fspace')
+    # The shown sample of pixel is live (see pixel.Live)
+    live_pixel = (pixel_visualization and opts.show and not multiple and not opts.exclude_samples
+                  and not use_samples_only)
+    if not (fspace_visualization or live_pixel) and opts.model is not None:
+        warn('Option --model is ignored without the visualization fspace or the interactive pixel (--show)')
         opts.model = None
     model = None
     if opts.model is not None:
@@ -582,10 +588,12 @@ def main(args):
                     # None with only the samples
                     if invalid and all(invalid):
                         raise _NoValidExplanation
+                    # The shown sample is live, moving toward the points (only of a single explanations file)
+                    live = pixel.Live(idx, sample, panels, model, dataset.class_names) if live_pixel else None
                     # The sample first, or in between the points
                     if not opts.exclude_samples:
                         panels.insert(len(panels) // 2 if visualization_config.center else 0, (f'sample {idx}', sample))
-                    pixel.save(panels, output_file(output_visualization, idx), show=opts.show)
+                    pixel.save(panels, output_file(output_visualization, idx), show=opts.show, live=live)
                 elif fspace_visualization:
                     from . import region2d
                     from . import slice as slice_
