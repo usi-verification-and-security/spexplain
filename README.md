@@ -257,8 +257,8 @@ Computing the file requires [PyTorch](https://pytorch.org)
 and the trained PyTorch model next to the NNet model with the extension `.pth`
 (e.g., `./data/models/mnist/mnist_200x1.pth`);
 the scripts that compute the file are in `./python_scripts/adversarial`.
-Regardless of these options, with `opensmt`, the activations of the neurons that are stable within the input domain
-(by interval bound propagation) are always fixed;
+Regardless of these options, with `opensmt`, the activations of the neurons that are stable within the input domain,
+or within the box of `--domain-epsilon` (by interval bound propagation), are always fixed;
 their conditions are implied, hence not part of the explanations.
 
 ### `dump-psi`
@@ -588,6 +588,19 @@ An input explanation (`--input-explanations`) that is not an explanation (the cl
 also results in the explanation `<null>`, with `<invalid>` in the run times and the statistics;
 their number is reported at the end.
 With `-r`, the sample points selected by `-i` or `-n` are random, but they are still processed in the order of the dataset.
+
+The option `--domain-epsilon <fraction>` (only with `opensmt`) restricts each explanation
+to the box around its sample point in the L∞ norm,
+whose radius is the fraction (in (0, 1]) of the domain of each feature, i.e., relative, not absolute:
+`x0 - ε (hi - lo) <= x <= x0 + ε (hi - lo)`, clipped to the domain `[lo, hi]`.
+With ε = 1, the box is the whole domain, so the option is the same as omitted.
+Unlike in distance-restricted explanations, the box is not an implicit assumption:
+it is an explicit part of each explanation, and the strategies never relax it.
+Within interval explanations, the box is intersected with the bounds of each feature;
+other explanations contain the box as separate conjuncts.
+In the statistics (`-s`), `#features` does not count the box,
+nor the conditions of the fixed neuron activations.
+The option has no effect on `dump-psi`.
 
 ### Examples
 
