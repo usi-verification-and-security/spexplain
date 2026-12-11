@@ -3,7 +3,10 @@
 #include "../Config.h"
 #include "../Preprocess.h"
 #include "../Print.h"
+#include "../Utils.h"
 #include "../explanation/Explanation.h"
+#include "../explanation/IntervalExplanation.h"
+#include "../explanation/VarBound.h"
 #include "strategy/Factory.h"
 #include "strategy/Strategies.h"
 
@@ -64,7 +67,9 @@ void Framework::Expand::addStrategy(std::unique_ptr<Strategy> strategy) {
 
 std::unique_ptr<xai::verifiers::Verifier> Framework::Expand::makeVerifier(std::string_view name) const {
 #ifdef MARABOU
-    if (name.empty() and not requiresSMTSolver) { name = "marabou"sv; }
+    //+ Marabou could assert the box as scoped bounds
+    bool const restrictingDomain = framework.getConfig().getDomainEpsilon().has_value();
+    if (name.empty() and not requiresSMTSolver and not restrictingDomain) { name = "marabou"sv; }
 #endif
 
     if (name.empty() or toLower(name) == "opensmt") {
@@ -75,6 +80,9 @@ std::unique_ptr<xai::verifiers::Verifier> Framework::Expand::makeVerifier(std::s
             throw std::invalid_argument{
                 "Verifier marabou is not compatible with strategies that require an SMT solver: "s +
                 expand::opensmt::UnsatCoreStrategy::name() + ", " + expand::opensmt::InterpolationStrategy::name()};
+        }
+        if (restrictingDomain) {
+            throw std::invalid_argument{"Verifier marabou is not compatible with --domain-epsilon"};
         }
         return std::make_unique<xai::verifiers::MarabouVerifier>();
 #endif
@@ -298,6 +306,7 @@ void Framework::Expand::operator()(Explanations & explanations, Network::Dataset
 
         preprocessSampleModel(idx, output);
         assertSampleModel();
+        assertSampleDomain(data.getSample(idx));
 
         auto const & cls = output.classification;
         assertClassification(cls);
@@ -342,6 +351,7 @@ void Framework::Expand::operator()(Explanations & explanations, Network::Dataset
         cinfo << std::endl;
 
         resetClassification();
+        resetSampleDomain();
 
         resetSampleModel();
 
@@ -466,6 +476,49 @@ void Framework::Expand::resetVerifier() {
     verifierPtr->reset();
 }
 
+void Framework::Expand::assertSampleDomain(Network::Sample const & sample) {
+    assert(sampleDomainIntervals.empty());
+    auto const optEpsilon = framework.getConfig().getDomainEpsilon();
+    if (not optEpsilon) { return; }
+
+    Float const epsilon = *optEpsilon;
+    assert(epsilon > 0 and epsilon <= 1);
+    std::size_t const nVars = framework.varSize();
+    assert(sample.size() == nVars);
+    sampleDomainIntervals.reserve(nVars);
+    for (VarIdx idx = 0; idx < nVars; ++idx) {
+        auto const [dLo, dHi] = framework.getDomainInterval(idx).getBounds();
+        Float const radius = epsilon * (dHi - dLo);
+        Float const val = sample[idx];
+        Float const lo = std::max(dLo, val - radius);
+        Float const hi = std::min(dHi, val + radius);
+        assert(lo <= val and val <= hi);
+        sampleDomainIntervals.emplace_back(lo, hi);
+
+        // Not explanation terms: the strategies cannot relax them, they are added to the explanation in the end
+        if (lo > dLo) { verifierPtr->addLowerBound(0, idx, lo); }
+        if (hi < dHi) { verifierPtr->addUpperBound(0, idx, hi); }
+    }
+}
+
+void Framework::Expand::resetSampleDomain() {
+    sampleDomainIntervals.clear();
+}
+
+std::unique_ptr<IntervalExplanation> Framework::Expand::makeSampleDomainExplanation() const {
+    if (sampleDomainIntervals.empty()) { return nullptr; }
+
+    auto iexplanationPtr = std::make_unique<IntervalExplanation>(framework);
+    std::size_t const nVars = framework.varSize();
+    assert(sampleDomainIntervals.size() == nVars);
+    for (VarIdx idx = 0; idx < nVars; ++idx) {
+        if (auto optVarBnd = intervalToOptVarBound(framework, idx, sampleDomainIntervals[idx])) {
+            iexplanationPtr->insertVarBound(std::move(*optVarBnd));
+        }
+    }
+    return iexplanationPtr;
+}
+
 void Framework::Expand::assertClassification(Network::Classification const & cls) {
     verifierPtr->push();
 
@@ -503,6 +556,12 @@ void Framework::Expand::postprocessExplanation(Explanations & explanations, Samp
     auto & lastStrategy = getLastStrategy();
     auto & explanationPtr = getExplanationPtr(explanations, idx);
 
+    // The box is explicitly part of the explanation; into interval explanations it is intersected per feature, so
+    // the bounds implied by the explanation are not added
+    if (auto boxExplanationPtr = makeSampleDomainExplanation()) {
+        lastStrategy.intersectExplanation(explanationPtr, std::move(boxExplanationPtr));
+    }
+
     if (auto cexplanationPtr = verifierPtr->getScopeConstraints(framework)) {
         lastStrategy.intersectExplanation(explanationPtr, std::move(cexplanationPtr));
     }
@@ -528,6 +587,8 @@ void Framework::Expand::printHead(std::ostream & os, Network::Dataset const & da
         auto const maxSamples = config.getMaxSamples();
         if (maxSamples < size) { os << "Limited number of samples: " << maxSamples << '\n'; }
     }
+
+    if (auto optEpsilon = config.getDomainEpsilon()) { os << "Domain epsilon: " << *optEpsilon << '\n'; }
 
     if (config.timeLimitPerExplanationIsSet()) {
         auto const timeLimitPer_ms = config.getTimeLimitPerExplanation().count();

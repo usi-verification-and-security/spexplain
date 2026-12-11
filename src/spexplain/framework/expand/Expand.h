@@ -15,6 +15,7 @@ class Verifier;
 
 namespace spexplain {
 class Explanation;
+class IntervalExplanation;
 
 //! rename to `Explain`?
 class Framework::Expand {
@@ -68,6 +69,13 @@ public:
 
     void operator()(Explanations &, Network::Dataset const &);
 
+    // The domain of the variable within the current sample: restricted by --domain-epsilon, otherwise of the network
+    Interval const & getSampleDomainInterval(VarIdx idx) const {
+        if (sampleDomainIntervals.empty()) { return framework.getDomainInterval(idx); }
+        assert(idx < sampleDomainIntervals.size());
+        return sampleDomainIntervals[idx];
+    }
+
 protected:
     struct UnknownResultInternalException {};
     struct InvalidExplanationInternalException {};
@@ -95,6 +103,11 @@ protected:
     void resetSampleModel();
     void resetGroundModel();
 
+    // The box of --domain-epsilon around the sample, asserted as fixed constraints outside the explanation terms
+    void assertSampleDomain(Network::Sample const &);
+    void resetSampleDomain();
+    std::unique_ptr<IntervalExplanation> makeSampleDomainExplanation() const;
+
     void resetVerifier();
 
     void assertClassification(Network::Classification const &);
@@ -117,6 +130,9 @@ protected:
     Strategies strategies{};
 
     bool requiresSMTSolver{false};
+
+    // Empty unless --domain-epsilon
+    std::vector<Interval> sampleDomainIntervals{};
 
 private:
     Network::Dataset::SampleIndices getSampleIndices(Network::Dataset const &) const;

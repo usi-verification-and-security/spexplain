@@ -62,6 +62,10 @@ public:
 
     void allowNeuronVarsInExplanations(bool val = true) { _allowNeuronVarsInExplanations = val; }
 
+    // Restricts the explanation of each sample to the box around the sample of the radius epsilon relative to the
+    // domain of each feature (L-inf), as explicit and fixed constraints of the explanation
+    void setDomainEpsilon(Float epsilon) { domainEpsilon = epsilon; }
+
     void fixDefaultSampleNeuronActivations(
         DefaultSampleNeuronActivations sampleNeuronActivations = DefaultSampleNeuronActivations::all) {
         _fixDefaultSampleNeuronActivations = sampleNeuronActivations;
@@ -175,6 +179,11 @@ public:
     [[nodiscard]]
     std::optional<bool> allowedNeuronVarsInExplanations() const {
         return _allowNeuronVarsInExplanations;
+    }
+
+    [[nodiscard]]
+    std::optional<Float> getDomainEpsilon() const {
+        return domainEpsilon;
     }
 
     [[nodiscard]]
@@ -302,6 +311,8 @@ protected:
     std::optional<bool> _encodingReluLowerBounds{};
 
     std::optional<bool> _allowNeuronVarsInExplanations{};
+
+    std::optional<Float> domainEpsilon{};
 
     DefaultSampleNeuronActivations _fixDefaultSampleNeuronActivations{defaultFixingOfSampleNeuronActivations};
     DefaultSampleNeuronActivations _guideDefaultSampleNeuronActivations{defaultGuidanceOfSampleNeuronActivations};

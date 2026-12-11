@@ -136,6 +136,10 @@ void printUsage(char * const argv[], std::ostream & os = std::cout) {
                          "Encode ReLUs using (or not) firm lower bounds");
     printUsageLongOptRow(os, "allow-neuron-vars-in-explanations", "true|false",
                          "Allow (or not) variables of internal neurons in explanations (regardless of used encoding)");
+    printUsageLongOptRow(os, "domain-epsilon", "<fraction>",
+                         "Restrict each explanation to the box around the sample of the radius given as a fraction of "
+                         "the domain of each feature (relative, not absolute; L-inf, opensmt only); the box is part of "
+                         "the explanation");
     printUsageLongOptRow(
         os, "fix-default-sample-neuron-activations", "all|none|[in]active",
         "Set default fixing of given sample-based neuron activations (default: "s +
@@ -204,6 +208,7 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
     constexpr int encodingOutputVarsLongOpt = 14;
     constexpr int encodingReluLowerBoundsLongOpt = 15;
     constexpr int allowNeuronVarsInExplanationsLongOpt = 16;
+    constexpr int domainEpsilonLongOpt = 17;
 
     struct ::option longOptions[] = {
         {"help", no_argument, nullptr, 'h'},
@@ -221,6 +226,7 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
         {"encoding-relu-lower-bounds", required_argument, &selectedLongOpt, encodingReluLowerBoundsLongOpt},
         {"allow-neuron-vars-in-explanations", required_argument, &selectedLongOpt,
          allowNeuronVarsInExplanationsLongOpt},
+        {"domain-epsilon", required_argument, &selectedLongOpt, domainEpsilonLongOpt},
         {"fix-default-sample-neuron-activations", required_argument, &selectedLongOpt,
          fixDefaultSampleNeuronActivationsLongOpt},
         {"guide-default-sample-neuron-activations", required_argument, &selectedLongOpt,
@@ -318,6 +324,16 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
                         assert(hasArgument);
                         config.allowNeuronVarsInExplanations(stringViewToBool(optargStr));
                         break;
+                    case domainEpsilonLongOpt: {
+                        assert(hasArgument);
+                        spexplain::Float const epsilon = std::stod(std::string{optargStr});
+                        if (not(epsilon > 0 and epsilon <= 1)) {
+                            throw std::invalid_argument{"Expected a fraction of the domain in (0, 1], got: "s +
+                                                        std::string{optargStr}};
+                        }
+                        config.setDomainEpsilon(epsilon);
+                        break;
+                    }
                     case fixDefaultSampleNeuronActivationsLongOpt:
                         config.fixDefaultSampleNeuronActivations(
                             spexplain::makeDefaultSampleNeuronActivations(optargStr));
@@ -497,6 +513,10 @@ int mainDumpPsi(int argc, char * argv[], int i, [[maybe_unused]] int nArgs) {
     spexplain::Framework::Config config;
 
     if (auto optRet = getOpts(argc, argv, config, *networkPtr)) { return *optRet; }
+
+    if (config.getDomainEpsilon() and not config.isQuiet()) {
+        std::cerr << "Warning: --domain-epsilon has no effect on dump-psi (no samples)\n";
+    }
 
     spexplain::Framework framework{config};
     framework.setNetwork(std::move(networkPtr));
