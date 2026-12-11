@@ -2,8 +2,10 @@
 
 #include <api/MainSolver.h>
 #include <common/StringConv.h>
+#include <common/TreeOps.h>
 #include <logics/ArithLogic.h>
 #include <logics/LogicFactory.h>
+#include <rewriters/Substitutor.h>
 
 #include <spexplain/common/Macro.h>
 #include <spexplain/framework/explanation/ConjunctExplanation.h>
@@ -92,12 +94,19 @@ public:
 
     void printSmtLib2Query(std::ostream &) const;
 
+    std::string explanationTermToSmtLib2String(PTRef const &) const;
+
 private:
     //! sync with the framework
     static std::string inputVarName(NodeIndex node) { return "x" + std::to_string(node + 1); }
 
     static std::string neuronVarName(LayerIndex layer, NodeIndex node, std::string basename = "n") {
         return "l" + std::to_string(layer) + "_" + std::move(basename) + std::to_string(node + 1);
+    }
+
+    // The neuron variables of explanations are their own auxiliaries, not the neurons of the network
+    static std::string explanationNeuronVarName(LayerIndex layer, NodeIndex node) {
+        return "_" + neuronVarName(layer, node);
     }
 
     std::string makeExplanationTermName(std::string prefix = "") {
@@ -263,6 +272,10 @@ opensmt::MainSolver & OpenSMTVerifier::getSolver() {
 
 void OpenSMTVerifier::printSmtLib2Query(std::ostream & os) const {
     return pimpl->printSmtLib2Query(os);
+}
+
+std::string OpenSMTVerifier::explanationTermToSmtLib2String(PTRef const & term) const {
+    return pimpl->explanationTermToSmtLib2String(term);
 }
 
 /*
@@ -895,6 +908,22 @@ void OpenSMTVerifier::OpenSMTImpl::printSmtLib2Query(std::ostream & os) const {
     }
 
     logic->dumpChecksatToFile(os);
+}
+
+std::string OpenSMTVerifier::OpenSMTImpl::explanationTermToSmtLib2String(PTRef const & term) const {
+    Logic::SubstMap substs;
+    for (PTRef var : variables(*logic, term)) {
+        auto it = neuronVarsMap.find(var);
+        if (it == neuronVarsMap.end()) { continue; }
+        auto const [layer, node] = it->second;
+        auto auxName = explanationNeuronVarName(layer, node);
+        substs.insert(var, logic->mkRealVar(auxName.c_str()));
+    }
+
+    if (substs.getSize() == 0) { return logic->termToSMT2String(term); }
+
+    PTRef auxTerm = Substitutor(*logic, substs).rewrite(term);
+    return logic->termToSMT2String(auxTerm);
 }
 
 } // namespace xai::verifiers

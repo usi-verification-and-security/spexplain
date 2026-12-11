@@ -4,6 +4,7 @@
 #include <verifiers/UnsatCoreVerifier.h>
 
 #include <memory>
+#include <string>
 
 namespace opensmt {
 struct PTRef;
@@ -57,6 +58,9 @@ public:
     opensmt::MainSolver & getSolver();
 
     void printSmtLib2Query(std::ostream &) const override;
+
+    // The neuron variables are printed as auxiliaries of the explanation, not as the neurons of the network
+    std::string explanationTermToSmtLib2String(::opensmt::PTRef const &) const;
 
 protected:
     void addUpperBoundImpl(LayerIndex layer, NodeIndex var, Float value, bool strict = false,
