@@ -42,6 +42,8 @@ public:
 
     std::size_t termSize() const override;
 
+    bool isTrue() const override;
+
     void clear() override;
 
     void swap(ConjunctExplanation &);

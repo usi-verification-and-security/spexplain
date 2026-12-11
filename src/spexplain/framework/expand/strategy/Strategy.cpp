@@ -352,6 +352,14 @@ bool Framework::Expand::Strategy::intersectNonIntervalExplanationImpl(std::uniqu
                                                                       std::unique_ptr<Explanation> & otherExpPtr) {
     assert(not dynamic_cast<IntervalExplanation *>(explanationPtr.get()));
 
+    // The true value is not a term of the intersection (e.g. an interpolant within the box, which alone suffices):
+    // the result is the other explanation as it is (e.g. the box, still an interval explanation)
+    if (otherExpPtr->isTrue()) { return true; }
+    if (explanationPtr->isTrue()) {
+        explanationPtr = std::move(otherExpPtr);
+        return true;
+    }
+
     if (auto * optConjExp = dynamic_cast<ConjunctExplanation *>(explanationPtr.get())) {
         optConjExp->intersect(std::move(otherExpPtr));
         return true;

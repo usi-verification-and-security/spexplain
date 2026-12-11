@@ -32,6 +32,11 @@ std::size_t FormulaExplanation::termSize() const {
     return verifier.termSizeOf(*formulaPtr);
 }
 
+bool FormulaExplanation::isTrue() const {
+    auto & logic = getVerifier().getSolver().getLogic();
+    return formulaPtr and logic.isTrue(*formulaPtr);
+}
+
 void FormulaExplanation::clear() {
     Explanation::clear();
 

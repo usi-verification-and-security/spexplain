@@ -20,6 +20,9 @@ public:
     virtual std::size_t varSize() const;
     virtual std::size_t termSize() const = 0;
 
+    // Whether it is known to be the true value (optimistic: false if not known)
+    virtual bool isTrue() const { return false; }
+
     void swap(PartialExplanation &);
 
     virtual void print(std::ostream & os) const { printSmtLib2(os); }

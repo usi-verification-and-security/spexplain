@@ -879,7 +879,8 @@ std::unique_ptr<UnsatCore> OpenSMTVerifier::OpenSMTImpl::getUnsatCore() const {
 
     auto const & unsatCoreTerms = unsatCore->getTerms();
 
-    assert(unsatCoreTerms.size() > 0 or not unsatCoreNodeFilter.empty());
+    // The core may be empty if the constraints that are not explanation terms suffice (e.g. the box of
+    // --domain-epsilon)
 
     std::size_t const termsSize = explanationTerms.size();
     assert(termsSize >= unsatCoreTerms.size());
@@ -930,7 +931,6 @@ std::unique_ptr<UnsatCore> OpenSMTVerifier::OpenSMTImpl::getUnsatCore() const {
         includeTerm(term, termIdx);
     }
 
-    assert(not includedIndices.empty());
     std::ranges::sort(includedIndices);
 
     assert(termsSize >= includedIndices.size());

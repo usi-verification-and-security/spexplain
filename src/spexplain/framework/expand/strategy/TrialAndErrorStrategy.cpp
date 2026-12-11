@@ -29,11 +29,13 @@ void Framework::Expand::TrialAndErrorStrategy::executeBody(Explanations & explan
 
         auto & varBndToRelax = *optVarBndToRelax;
         Interval origInterval = varBndToRelax.toInterval();
-        Interval const & domainInterval = fw.getDomainInterval(idxToRelax);
-        auto [oLo, oHi] = origInterval.getBounds();
+        // Relaxing beyond the box of --domain-epsilon is useless: the box is asserted anyway
+        Interval const & domainInterval = expand.getSampleDomainInterval(idxToRelax);
         auto const [dLo, dHi] = domainInterval.getBounds();
+        // An input explanation (-E) may exceed the box, which is asserted anyway
+        origInterval.intersect(Interval{domainInterval});
+        auto [oLo, oHi] = origInterval.getBounds();
         assert(dLo <= oLo and oHi <= dHi);
-        assert(dLo < oLo or oHi < dHi);
 
         if (oLo != dLo) {
             verifier.push();
@@ -76,7 +78,9 @@ void Framework::Expand::TrialAndErrorStrategy::executeBody(Explanations & explan
 
         verifier.pop();
 
-        auto varBndPtr = intervalToOptVarBound(fw, idxToRelax, std::move(origInterval));
+        // The whole box is implied, it is added to the explanation in the end
+        bool const wholeSampleDomain = (oLo == dLo and oHi == dHi);
+        auto varBndPtr = wholeSampleDomain ? nullptr : intervalToOptVarBound(fw, idxToRelax, std::move(origInterval));
         iexplanation[idxToRelax] = std::move(varBndPtr);
     }
 

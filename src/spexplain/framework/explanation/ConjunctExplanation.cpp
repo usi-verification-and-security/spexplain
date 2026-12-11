@@ -42,6 +42,12 @@ std::size_t ConjunctExplanation::termSize() const {
     return size_;
 }
 
+bool ConjunctExplanation::isTrue() const {
+    return std::ranges::all_of(conjunction, [](auto const & pexplanationPtr) {
+        return not pexplanationPtr or pexplanationPtr->isTrue();
+    });
+}
+
 void ConjunctExplanation::clear() {
     Explanation::clear();
 
