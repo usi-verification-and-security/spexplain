@@ -11,11 +11,11 @@
 ## explanations of VeriX-plus and CORA, otherwise 2 epsilon up to [0,1]). Per feature, diameter <= inner <= outer.
 ##
 ## Only of the convex explanations, i.e. the conjunctions of linear constraints over the inputs: the others
-## (disjunctions, ite, ...) are only counted. The neuron variables l<k>_n<j> (the activation of the neuron j of
-## the hidden layer k) that the explanation defines (by equalities) are eliminated; the others need the model: the
-## explanation is convex if it implies the activation condition (in the sample) of each neuron that it depends on (as for the neurons fixed by the engine), and then the neurons are
-## substituted as the linear functions of the inputs that they are; otherwise it is not convex (e.g. with unfixed
-## neurons). The explanations are parsed as by spexplain interpret (formula.parse, see interpret/neurons.py).
+## (disjunctions, ite, ...) are only counted. The neuron variables _l<k>_n<j> (auxiliaries of the explanation, for
+## the activation of the neuron j of the hidden layer k) that the explanation defines (by equalities, or by the
+## ReLU relations that the engine adds for the unfixed neurons, whose branch the explanation has to imply, otherwise
+## it is not convex) are eliminated; the engine defines all of them, an explanation with undefined ones is
+## incomplete. The explanations are parsed as by spexplain interpret (formula.parse, see interpret/neurons.py).
 ##
 ## For the interval explanations (e.g. of VeriX-plus and CORA), directly from the bounds; for the others, by linear
 ## programming (scipy, HiGHS): one LP for whether the explanation has an interior (relative to its equalities),
@@ -25,16 +25,15 @@
 ## directly from the slacks of the constraints in the sample, the Linf diameter by bisection over t (the maximum
 ## of a constraint over a box is per feature at its bound, and it grows with t), without LPs.
 ##
-## USAGE: relaxed_features.py <explanations> <dataset> [--model <nnet>] [--outer]
+## USAGE: relaxed_features.py <explanations> <dataset> [--outer]
 ##   <explanations>  file with the explanations in the SMT-LIB2 format, one per sample (e.g. phi.txt)
 ##   <dataset>       the CSV file of the samples
-##   --model <nnet>  the classifier in the NNet format, for the explanations with neuron variables
 ##   --outer         also compute the outer widths of the features of the non-interval explanations (by LPs; of
 ##                   the interval ones always)
 ## Prints a line per explanation: <relaxed features> <features> <Linf diameter> <mean inner width>
 ## <mean outer width> <kind>,
-## the kind is convex, nonconvex, nomodel (with neuron variables that it does not define, but without the model),
-## or timeout ('<null>');
+## the kind is convex, nonconvex, undefined (with neuron variables that it does not define: incomplete), or timeout
+## ('<null>');
 ## the numbers are '-' if not computed
 
 import sys
@@ -47,7 +46,7 @@ import scipy.optimize
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'python_scripts'))
 from spexplain.dataset import Dataset  # noqa: E402
 from spexplain.interpret import formula  # noqa: E402
-from spexplain.interpret.formula import MissingModelError, NonConvexError  # noqa: E402
+from spexplain.interpret.formula import NonConvexError, UndefinedNeuronVarError  # noqa: E402
 
 TOLERANCE = 1e-6
 # Of the sample satisfying the explanation
@@ -158,17 +157,17 @@ def linf_diameter(A, B, sample):
     return (upper - lower).mean()
 
 
-def analyze(explanation, sample, network, with_outer):
+def analyze(explanation, sample, with_outer):
     """-> (kind, the number of the relaxed features, the Linf diameter, the mean inner width, the mean outer width
     (None if not computed)), the numbers None if not convex"""
     n_vars = len(sample)
     if np.any(sample < 0) or np.any(sample > 1):
         raise RuntimeError('the sample is outside the domains [0,1]')
     try:
-        A, B = formula.parse(explanation, n_vars, sample, network)
-    # A missing model is also not convex (the undefined neuron variables are their ReLUs), only reported apart
-    except MissingModelError:
-        return 'nomodel', None, None, None, None
+        A, B = formula.parse(explanation, n_vars)
+    # Incomplete: not measured, reported apart
+    except UndefinedNeuronVarError:
+        return 'undefined', None, None, None, None
     except NonConvexError:
         return 'nonconvex', None, None, None, None
 
@@ -196,28 +195,11 @@ def analyze(explanation, sample, network, with_outer):
 def main(args):
     with_outer = '--outer' in args
     args = [a for a in args if a != '--outer']
-    model = None
-    if '--model' in args:
-        i = args.index('--model')
-        if i + 1 >= len(args):
-            print('Missing the model after --model', file=sys.stderr)
-            return 1
-        model = args[i + 1]
-        del args[i:i + 2]
     if len(args) != 2:
-        print('USAGE: relaxed_features.py <explanations> <dataset> [--model <nnet>] [--outer]', file=sys.stderr)
+        print('USAGE: relaxed_features.py <explanations> <dataset> [--outer]', file=sys.stderr)
         return 1
     dataset = Dataset(args[1])
     n_vars = dataset.n_features()
-    network = None
-    if model:
-        from spexplain.model import Model
-        from spexplain.interpret.neurons import Network
-        network = Network(Model(model))
-        if network.weights[0].shape[1] != n_vars:
-            print(f'The number of the inputs of the model ({network.weights[0].shape[1]}) does not match the number '
-                  f'of the features of the dataset ({n_vars})', file=sys.stderr)
-            return 1
 
     idx = 0
     with open(args[0]) as f:
@@ -233,7 +215,7 @@ def main(args):
                 print(f'{args[0]}: more explanations than samples in {args[1]}', file=sys.stderr)
                 return 1
             try:
-                kind, relaxed, diameter, inner, outer = analyze(line, dataset.samples[idx - 1], network, with_outer)
+                kind, relaxed, diameter, inner, outer = analyze(line, dataset.samples[idx - 1], with_outer)
             except Exception as e:
                 print(f'{args[0]}: explanation {i}: {e}', file=sys.stderr)
                 return 1

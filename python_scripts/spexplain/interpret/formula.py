@@ -31,12 +31,15 @@ class NonConvexError(Error):
     or with a neuron variable that it does not fix."""
 
 
-class MissingModelError(NonConvexError):
-    """The explanation has neuron variables that it does not define: without the model, they are their ReLUs,
-    so it is not convex."""
+class UndefinedNeuronVarError(Error):
+    """The explanation has neuron variables that it does not define (the engine defines all of them): it is
+    incomplete, its meaning would depend on the network."""
 
 
-_NEURON_VAR = re.compile(r'l(\d+)_n(\d+)')
+# The neuron variables of explanations are their own auxiliaries (as printed by the engine), not the neurons of the
+# network, whose names have no underscore prefix
+_NEURON_VAR = re.compile(r'_l(\d+)_n(\d+)')
+_NETWORK_NEURON_VAR = re.compile(r'l\d+_n\d+')
 _ATOMS = ('<=', '>=', '=')
 _NUMBER = re.compile(r'[-+]?[0-9.]+')
 
@@ -92,6 +95,73 @@ def _strip_annotations(tree, marked):
     return [_strip_annotations(t, marked) for t in tree]
 
 
+def _replace_ites(term, relations, label):
+    if not isinstance(term, list):
+        return term
+    if term and term[0] == 'ite' and len(term) == 4:
+        name = f'_ite{len(relations)}'
+        # Reserve the index before the nested ones of the branches
+        relations.append(None)
+        then_, else_ = (_replace_ites(t, relations, label) for t in term[2:])
+        relations[int(name[4:])] = (name, term[1], then_, else_, label)
+        return name
+    return [_replace_ites(t, relations, label) for t in term]
+
+
+def _extract_relations(tree, relations):
+    """The tree with the if-then-else terms of its conjuncts (= <term> <term>) replaced by placeholder variables
+    _ite<i> (e.g. the ReLU relations of the unfixed neurons that the engine adds); collects (placeholder, condition,
+    then, else, the neuron variables of the equality) into relations."""
+    if tree[0] == 'and':
+        return ['and'] + [_extract_relations(t, relations) for t in tree[1:]]
+    if tree[0] == '=' and _has_ite(tree):
+        # The neuron variables outside of the case splits: the ones that the relation defines
+        label = sorted(v for v in _symbols(_replace_ites(tree, [], ''), set()) if neuron_var(v))
+        return _replace_ites(tree, relations, ' '.join(label))
+    return tree
+
+
+def _has_ite(term):
+    return isinstance(term, list) and bool(term) and (term[0] == 'ite' or any(_has_ite(t) for t in term[1:]))
+
+
+def _resolve_relations(A, B, relations, variables, n_vars, layers):
+    """Resolve the case splits of the relations: an explanation that implies the condition, or its negation (up to
+    the tolerance), of a case split selects its branch, an equality of the placeholder (they are ReLUs, continuous,
+    so either branch is right at the boundary); repeated until no more can be resolved, given the ones resolved.
+    Otherwise the explanation is not convex (NonConvexError). Returns A z <= B with the equalities added."""
+    # Only then needs scipy
+    from . import neurons as neurons_
+    pending = list(relations)
+    while pending:
+        resolved = []
+        for rel in pending:
+            name, cond, then_, else_, _ = rel
+            try:
+                rows = parse_smt2.interpret([cond], variables)
+            except parse_smt2.NonLinearError as e:
+                raise NonConvexError(f'The explanation is not convex: it has {e} in the condition of a case split')
+            except ValueError as e:
+                raise Error(f'Unsupported explanation: it has {e} in the condition of a case split')
+            # rows r: r z + r_c >= 0
+            if all(neurons_.implies(A, B, -r[:-1], -r[-1], n_vars, layers) for r in rows):
+                branch = then_
+            elif len(rows) == 1 and neurons_.implies(A, B, rows[0][:-1], rows[0][-1], n_vars, layers):
+                branch = else_
+            else:
+                continue
+            eq = parse_smt2.interpret([['=', name, branch]], variables)
+            A = np.vstack([A, -eq[:, :-1]])
+            B = np.concatenate([B, eq[:, -1]])
+            resolved.append(rel)
+        if not resolved:
+            names = ' '.join(rel[4] or rel[0] for rel in pending[:5]) + (' ...' if len(pending) > 5 else '')
+            raise NonConvexError('The explanation is not convex: it implies neither branch of the case splits '
+                                 f'(ReLUs) of the neuron variables {names}')
+        pending = [rel for rel in pending if rel not in resolved]
+    return A, B
+
+
 def _defined_by_equality(tree, acc):
     """The neuron variables v of the conjuncts (= v <term>) or (= <term> v) (the explicit definitions)."""
     if tree[0] == 'and':
@@ -145,46 +215,57 @@ def _symbols(tree, acc):
 
 
 def neuron_var(var):
-    """(layer, node from 0) of a neuron variable l<layer>_n<node from 1> (as in the engine), otherwise None."""
+    """(layer, node from 0) of a neuron variable _l<layer>_n<node from 1> (as in the engine), otherwise None."""
     m = _NEURON_VAR.fullmatch(var)
     return (int(m[1]), int(m[2]) - 1) if m else None
 
 
 def neuron_var_name(layer, node):
-    return f'l{layer}_n{node + 1}'
+    return f'_l{layer}_n{node + 1}'
 
 
-def parse(explanation, n_vars, sample=None, network=None):
+def parse(explanation, n_vars):
     """Parse the explanation into constraints A x <= B.
 
-    It has to be convex (NonConvexError). Its neuron variables l<k>_n<j>, if any:
-    - those that it defines, by an equality (= l<k>_n<j> <term>) or by the constraints annotated with
-      (! <constraint> :neuron l<k>_n<j>), or otherwise by an equality where it is the only neuron variable of the
+    It has to be convex (NonConvexError). Its neuron variables _l<k>_n<j> (auxiliaries of the explanation), if any:
+    - those that it defines, by an equality (= _l<k>_n<j> <term>) or by the constraints annotated with
+      (! <constraint> :neuron _l<k>_n<j>), or otherwise by an equality where it is the only neuron variable of the
       highest layer (e.g. the definitions of the engine, normalized by OpenSMT), are eliminated by their equalities
       (only by inequalities is not supported yet), without the model;
-    - the others are the ReLUs of the model: without the network (neurons.Network) and the sample, they make the
-      explanation not convex (MissingModelError); with them, it is convex if it implies their activations in the
-      sample (up to the rounding), and they are substituted (see neurons.py).
+    - the relations with case splits (if-then-else, e.g. the ReLUs of the unfixed neurons that the engine adds) define
+      them if the explanation implies the condition of one branch (up to the tolerance), otherwise it is not convex;
+    - the others are not supported (UndefinedNeuronVarError): the explanation would be incomplete, its meaning would
+      depend on the network.
     """
     tree = parse_smt2.parse(explanation)
     if len(tree) != 1:
         raise Error(f'Invalid explanation: {explanation[:100]}')
     marked = set()
     tree = _strip_annotations(tree[0], marked)
+    relations = []
+    tree = _extract_relations(tree, relations)
     _check_convex(tree)
 
     variables = make_variables(n_vars)
     input_vars = set(variables)
+    placeholders = [rel[0] for rel in relations]
     neurons = set()
-    for var in _symbols(tree, set()):
+    symbols = _symbols(tree, set())
+    for _, cond, then_, else_, _ in relations:
+        for t in (cond, then_, else_):
+            _symbols(['', t], symbols)
+    for var in symbols - set(placeholders):
         if var in input_vars:
             continue
         kj = neuron_var(var)
         if kj is None:
+            if _NETWORK_NEURON_VAR.fullmatch(var):
+                raise Error(f'The variable {var} of the explanation is a neuron of the network, not supported; '
+                            'the neuron variables of explanations are _l<k>_n<j> (auxiliaries)')
             raise Error(f'Unknown variable in the explanation: {var}')
         neurons.add(kj)
     neurons = sorted(neurons)
-    variables += [neuron_var_name(*kj) for kj in neurons]
+    variables += [neuron_var_name(*kj) for kj in neurons] + placeholders
 
     try:
         parsed_ineq = parse_smt2.interpret([tree], variables)
@@ -195,23 +276,29 @@ def parse(explanation, n_vars, sample=None, network=None):
     A, B = -parsed_ineq[:, :-1].astype(float), parsed_ineq[:, -1].astype(float)
 
     column = {kj: n_vars + i for i, kj in enumerate(neurons)}
-    layers = np.array([0] * n_vars + [k for k, _ in neurons])
+    layers = np.array([0] * n_vars + [k for k, _ in neurons] + [0] * len(placeholders), dtype=float)
+    if relations:
+        index = {v: i for i, v in enumerate(variables)}
+        # The nested ones (of the branches) come after the outer ones
+        for name, cond, then_, else_, _ in reversed(relations):
+            # Below the layer of its neuron, above the ones of its operands (as the inputs of the neurons)
+            operands = _symbols(['', cond, then_, else_], set()) & set(index)
+            layers[index[name]] = max((layers[index[v]] for v in operands), default=0) + 0.5
+        A, B = _resolve_relations(A, B, relations, variables, n_vars, layers)
     defined = {neuron_var(v) for v in marked | _defined_by_equality(tree, set()) if neuron_var(v)}
     # Otherwise by the equalities that define them
     defined |= {kj for kj in neurons for i in equalities(A, B) if _defines(A[i], column[kj], layers)}
     undefined = [kj for kj in neurons if kj not in defined]
-    if undefined and (network is None or sample is None):
-        names = ' '.join(neuron_var_name(*kj) for kj in undefined[:5]) + (' ...' if len(undefined) > 5 else '')
-        raise MissingModelError(f'The explanation is not convex: it does not define the neuron variables {names}, '
-                                'which are thus their ReLUs (with the model, --model, it can be convex if it '
-                                'implies their activations)')
-    if neurons:
-        A, B = _eliminate(A, B, [column[kj] for kj in neurons if kj in defined], variables, layers)
-        A = A[:, list(range(n_vars)) + [column[kj] for kj in undefined]]
     if undefined:
-        # Only then needs scipy
-        from . import neurons as neurons_
-        A, B = neurons_.substitute(A, B, n_vars, undefined, network, sample)
+        names = ' '.join(neuron_var_name(*kj) for kj in undefined[:5]) + (' ...' if len(undefined) > 5 else '')
+        raise UndefinedNeuronVarError(f'The explanation does not define the neuron variables {names}: it is '
+                                      'incomplete (the engine defines all of them)')
+    if neurons:
+        eliminated = [column[kj] for kj in neurons if kj in defined]
+        eliminated += [n_vars + len(neurons) + i for i in range(len(placeholders))]
+        eliminated.sort(key=lambda col: layers[col])
+        A, B = _eliminate(A, B, eliminated, variables, layers)
+        A = A[:, :n_vars]
     return A, B
 
 
@@ -283,9 +370,9 @@ def interval_bounds(A, B):
     return lower, upper
 
 
-def to_point(explanation, n_vars, sample=None, network=None):
+def to_point(explanation, n_vars):
     """The point if the explanation fixes all variables, otherwise fail."""
-    A, B = parse(explanation, n_vars, sample, network)
+    A, B = parse(explanation, n_vars)
     if is_interval(A):
         lower, upper = interval_bounds(A, B)
         if np.array_equal(lower, upper):
