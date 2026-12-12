@@ -586,7 +586,8 @@ def main(args):
                         else:
                             file_points = [formula.to_point(exps[idx], dataset.n_features(), sample, network)]
                         panels += zip(titles, file_points)
-                    if all(invalid):
+                    # None with only the samples
+                    if invalid and all(invalid):
                         raise _NoValidExplanation
                     # The sample first, or in between the points
                     if not opts.exclude_samples:
@@ -621,7 +622,8 @@ def main(args):
                             series.append((label, None, None, True))
                             continue
                         series.append((label, vertices, diameter, False))
-                    if all(invalid):
+                    # None with only the samples
+                    if invalid and all(invalid):
                         raise _NoValidExplanation
                     fspace.save(series, sample, visualization_config, output_file(output_visualization, idx),
                                 title=fspace.caption(idx, dataset.labels[idx - 1], sample, visualization_config),
