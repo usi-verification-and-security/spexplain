@@ -70,7 +70,7 @@ void Verifier::initImpl(spexplain::Network const & nw) {
     guidedNeuronActivations.setNetwork(nw);
 }
 
-std::unique_ptr<spexplain::Explanation> Verifier::getSampleModelRestrictions(spexplain::Framework const &) {
+std::unique_ptr<spexplain::Explanation> Verifier::getScopeConstraints(spexplain::Framework const &) {
     return {};
 }
 

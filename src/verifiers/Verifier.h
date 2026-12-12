@@ -96,7 +96,7 @@ public:
 
     std::size_t getChecksCount() const { return checksCount; }
 
-    virtual std::unique_ptr<spexplain::Explanation> getSampleModelRestrictions(spexplain::Framework const &);
+    virtual std::unique_ptr<spexplain::Explanation> getScopeConstraints(spexplain::Framework const &);
 
     virtual void resetSampleQuery() {}
     virtual void resetSample();

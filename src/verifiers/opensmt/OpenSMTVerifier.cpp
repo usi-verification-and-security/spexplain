@@ -83,7 +83,7 @@ public:
     void resetSample();
     void resetSampleModel();
 
-    std::unique_ptr<spexplain::Explanation> getSampleModelRestrictions(spexplain::Framework const &);
+    std::unique_ptr<spexplain::Explanation> getScopeConstraints(spexplain::Framework const &);
 
     std::unique_ptr<UnsatCore> getUnsatCore() const;
 
@@ -137,7 +137,7 @@ private:
     std::unordered_map<PTRef, std::pair<LayerIndex, NodeIndex>, PTRefHash> neuronVarsMap;
     std::unordered_map<PTRef, NodeIndex, PTRefHash> outputVarsMap;
 
-    std::vector<PTRef> sampleModelRestrictions;
+    std::vector<PTRef> scopeConstraints;
 
     std::vector<NodeIndex> unsatCoreNodeFilter;
 
@@ -245,8 +245,8 @@ void OpenSMTVerifier::resetSampleModel() {
     UnsatCoreVerifier::resetSampleModel();
 }
 
-std::unique_ptr<spexplain::Explanation> OpenSMTVerifier::getSampleModelRestrictions(spexplain::Framework const & fw) {
-    return pimpl->getSampleModelRestrictions(fw);
+std::unique_ptr<spexplain::Explanation> OpenSMTVerifier::getScopeConstraints(spexplain::Framework const & fw) {
+    return pimpl->getScopeConstraints(fw);
 }
 
 std::unique_ptr<UnsatCore> OpenSMTVerifier::getUnsatCore() const {
@@ -523,7 +523,7 @@ PTRef OpenSMTVerifier::OpenSMTImpl::encodeNeuron(LayerIndex layer, NodeIndex nod
             addTerm(def);
             // The explanations may contain the neuron variables, so they also contain their definitions,
             // s.t. they are linear constraints over the inputs on their own (without the network)
-            if (not storeNeuronTerms) { sampleModelRestrictions.push_back(def); }
+            if (not storeNeuronTerms) { scopeConstraints.push_back(def); }
         }
 
         // This can happen if there is a mismatch between float and real computation of the activation
@@ -533,7 +533,7 @@ PTRef OpenSMTVerifier::OpenSMTImpl::encodeNeuron(LayerIndex layer, NodeIndex nod
                                      " neuron condition that is false: layer=" + std::to_string(layer) +
                                      " node=" + std::to_string(node)};
         }
-        if (not logic->isTrue(cond)) { sampleModelRestrictions.push_back(cond); }
+        if (not logic->isTrue(cond)) { scopeConstraints.push_back(cond); }
 
         return neuronTerm;
     }
@@ -788,16 +788,16 @@ void OpenSMTVerifier::OpenSMTImpl::resetSampleModel() {
     outputVarsMap.clear();
     neuronTerms.clear();
 
-    sampleModelRestrictions.clear();
+    scopeConstraints.clear();
 
     // resetSample() is called by Verifier
 }
 
 std::unique_ptr<spexplain::Explanation>
-OpenSMTVerifier::OpenSMTImpl::getSampleModelRestrictions(spexplain::Framework const & framework) {
+OpenSMTVerifier::OpenSMTImpl::getScopeConstraints(spexplain::Framework const & framework) {
     spexplain::ConjunctExplanation cexplanation{framework};
-    for (PTRef rest : sampleModelRestrictions) {
-        auto phiexplanationPtr = std::make_unique<spexplain::opensmt::FormulaExplanation>(framework, rest);
+    for (PTRef constr : scopeConstraints) {
+        auto phiexplanationPtr = std::make_unique<spexplain::opensmt::FormulaExplanation>(framework, constr);
         cexplanation.insertExplanation(std::move(phiexplanationPtr));
     }
 

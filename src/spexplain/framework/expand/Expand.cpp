@@ -503,7 +503,7 @@ void Framework::Expand::postprocessExplanation(Explanations & explanations, Samp
     auto & lastStrategy = getLastStrategy();
     auto & explanationPtr = getExplanationPtr(explanations, idx);
 
-    if (auto cexplanationPtr = verifierPtr->getSampleModelRestrictions(framework)) {
+    if (auto cexplanationPtr = verifierPtr->getScopeConstraints(framework)) {
         lastStrategy.intersectExplanation(explanationPtr, std::move(cexplanationPtr));
     }
 }
