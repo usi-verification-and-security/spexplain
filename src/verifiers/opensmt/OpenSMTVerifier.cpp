@@ -15,6 +15,7 @@
 #include <ranges>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace xai::verifiers {
 
@@ -130,6 +131,8 @@ private:
 
     PTRef encodeNeuron(LayerIndex layer, NodeIndex node, PTRef neuronVar, PTRef varInput, PTRef termInput);
 
+    std::vector<PTRef> makeRelationsOfUndefinedNeuronVars() const;
+
     OpenSMTVerifier & verifier;
 
     std::unique_ptr<ArithLogic> logic;
@@ -144,6 +147,7 @@ private:
 
     std::unordered_map<PTRef, NodeIndex, PTRefHash> inputVarsMap;
     std::unordered_map<PTRef, std::pair<LayerIndex, NodeIndex>, PTRefHash> neuronVarsMap;
+    std::unordered_map<PTRef, PTRef, PTRefHash> neuronVarInputsMap;
     std::unordered_map<PTRef, NodeIndex, PTRefHash> outputVarsMap;
 
     std::vector<PTRef> scopeConstraints;
@@ -425,6 +429,7 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
                 currentLayerVars.push_back(neuronVar);
                 auto [it, inserted] = neuronVarsMap.emplace(neuronVar, std::make_pair(layer, node));
                 assert(inserted);
+                neuronVarInputsMap.emplace(neuronVar, neuronVarsInput);
             }
 
             [[maybe_unused]]
@@ -798,6 +803,7 @@ void OpenSMTVerifier::OpenSMTImpl::resetSampleModel() {
     outputVarsOrTerms.clear();
     inputVarsMap.clear();
     neuronVarsMap.clear();
+    neuronVarInputsMap.clear();
     outputVarsMap.clear();
     neuronTerms.clear();
 
@@ -814,7 +820,62 @@ OpenSMTVerifier::OpenSMTImpl::getScopeConstraints(spexplain::Framework const & f
         cexplanation.insertExplanation(std::move(phiexplanationPtr));
     }
 
+    // The explanations define all their neuron variables: also the unfixed neurons by their ReLUs
+    for (PTRef rel : makeRelationsOfUndefinedNeuronVars()) {
+        auto phiexplanationPtr = std::make_unique<spexplain::opensmt::FormulaExplanation>(framework, rel);
+        cexplanation.insertExplanation(std::move(phiexplanationPtr));
+    }
+
     return MAKE_UNIQUE(std::move(cexplanation));
+}
+
+// The relations of the neuron variables that the scope constraints use but do not define,
+// transitively, i.e. only the ones necessary to define all the neuron variables of the explanation
+std::vector<PTRef> OpenSMTVerifier::OpenSMTImpl::makeRelationsOfUndefinedNeuronVars() const {
+    // The other explanation terms are over the inputs only
+    if (scopeConstraints.empty()) { return {}; }
+    // Otherwise the scope constraints contain the terms of the neurons, not their variables
+    if (storingNeuronTerms()) { return {}; }
+    assert(verifier.encodingNeuronVars());
+
+    std::vector<std::pair<LayerIndex, NodeIndex>> undefinedNeurons;
+    std::vector<PTRef> stack;
+    std::unordered_set<PTRef, PTRefHash> visited;
+    auto const pushUndefinedNeuronVars = [&](PTRef term) {
+        for (PTRef var : variables(*logic, term)) {
+            auto it = neuronVarsMap.find(var);
+            if (it == neuronVarsMap.end()) { continue; }
+            auto const [layer, node] = it->second;
+            // The fixed neurons are defined
+            if (verifier.getFixedNeuronActivation(layer, node)) { continue; }
+            if (not visited.insert(var).second) { continue; }
+            undefinedNeurons.emplace_back(layer, node);
+            stack.push_back(var);
+        }
+    };
+
+    for (PTRef constr : scopeConstraints) {
+        pushUndefinedNeuronVars(constr);
+    }
+    while (not stack.empty()) {
+        PTRef var = stack.back();
+        stack.pop_back();
+        pushUndefinedNeuronVars(neuronVarInputsMap.at(var));
+    }
+
+    std::ranges::sort(undefinedNeurons);
+
+    PTRef zero = logic->getTerm_RealZero();
+    std::vector<PTRef> relations;
+    relations.reserve(undefinedNeurons.size());
+    for (auto const [layer, node] : undefinedNeurons) {
+        PTRef var = neuronVars.at(layer).at(node);
+        PTRef input = neuronVarInputsMap.at(var);
+        PTRef relu = logic->mkIte(logic->mkGeq(input, zero), input, zero);
+        relations.push_back(logic->mkEq(var, relu));
+    }
+
+    return relations;
 }
 
 std::unique_ptr<UnsatCore> OpenSMTVerifier::OpenSMTImpl::getUnsatCore() const {
