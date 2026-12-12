@@ -1035,14 +1035,13 @@ export -f relaxed_cached
 function relaxed_one {
     local phi="$1"
     local dataset="$2"
-    local model="$3"
+    ## $3: the model, not needed (the explanations define their neuron variables)
     local cache="$4"
     local outer=$5
 
     relaxed_cached "$phi" "$cache" && return 0
 
-    ## The model, for the explanations with neuron variables
-    local opts=(--model "$model")
+    local opts=()
     (( $outer )) && opts+=(--outer)
     mkdir -p "$(dirname "$cache")" || return 1
     ## Via a new file, not rewriting the old one in place (whose stale tail may survive, e.g. on Lustre)
@@ -1105,7 +1104,7 @@ function action_relaxed_features {
             while IFS=$'\t' read -r _ _ depth tool config _ _ _ cache _; do
                 [[ -s $cache ]] || continue
                 awk -v prefix="$depth,$tool,$config" '
-                    $6 == "nonconvex" || $6 == "nomodel" { nonconvex++; next }
+                    $6 == "nonconvex" || $6 == "undefined" { nonconvex++; next }
                     $6 != "convex" { next }
                     { n++; relaxed += $1/$2; diameter += $3; inner += $4; if ($5 == "-") no_outer = 1; else outer += $5 }
                     END {
