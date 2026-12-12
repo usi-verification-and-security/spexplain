@@ -15,6 +15,7 @@
 #include <ranges>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace xai::verifiers {
 
@@ -130,6 +131,8 @@ private:
 
     PTRef encodeNeuron(LayerIndex layer, NodeIndex node, PTRef neuronVar, PTRef varInput, PTRef termInput);
 
+    std::vector<PTRef> makeDefinitionsOfUsedNeuronVars() const;
+
     OpenSMTVerifier & verifier;
 
     std::unique_ptr<ArithLogic> logic;
@@ -144,6 +147,8 @@ private:
 
     std::unordered_map<PTRef, NodeIndex, PTRefHash> inputVarsMap;
     std::unordered_map<PTRef, std::pair<LayerIndex, NodeIndex>, PTRefHash> neuronVarsMap;
+    std::unordered_map<PTRef, PTRef, PTRefHash> neuronVarInputsMap;
+    std::unordered_map<PTRef, PTRef, PTRefHash> fixedNeuronVarDefinitionsMap;
     std::unordered_map<PTRef, NodeIndex, PTRefHash> outputVarsMap;
 
     std::vector<PTRef> scopeConstraints;
@@ -425,6 +430,7 @@ void OpenSMTVerifier::OpenSMTImpl::assertSampleModel() {
                 currentLayerVars.push_back(neuronVar);
                 auto [it, inserted] = neuronVarsMap.emplace(neuronVar, std::make_pair(layer, node));
                 assert(inserted);
+                neuronVarInputsMap.emplace(neuronVar, neuronVarsInput);
             }
 
             [[maybe_unused]]
@@ -534,9 +540,8 @@ PTRef OpenSMTVerifier::OpenSMTImpl::encodeNeuron(LayerIndex layer, NodeIndex nod
         }
         if (encodeNeuronVars) {
             addTerm(def);
-            // The explanations may contain the neuron variables, so they also contain their definitions,
-            // s.t. they are linear constraints over the inputs on their own (without the network)
-            if (not storeNeuronTerms) { scopeConstraints.push_back(def); }
+            // The explanations contain the definition only if they use the neuron variable
+            fixedNeuronVarDefinitionsMap.emplace(neuronVar, def);
         }
 
         // This can happen if there is a mismatch between float and real computation of the activation
@@ -798,6 +803,8 @@ void OpenSMTVerifier::OpenSMTImpl::resetSampleModel() {
     outputVarsOrTerms.clear();
     inputVarsMap.clear();
     neuronVarsMap.clear();
+    neuronVarInputsMap.clear();
+    fixedNeuronVarDefinitionsMap.clear();
     outputVarsMap.clear();
     neuronTerms.clear();
 
@@ -814,7 +821,65 @@ OpenSMTVerifier::OpenSMTImpl::getScopeConstraints(spexplain::Framework const & f
         cexplanation.insertExplanation(std::move(phiexplanationPtr));
     }
 
+    // The explanations define the neuron variables that they use, and only those
+    for (PTRef def : makeDefinitionsOfUsedNeuronVars()) {
+        auto phiexplanationPtr = std::make_unique<spexplain::opensmt::FormulaExplanation>(framework, def);
+        cexplanation.insertExplanation(std::move(phiexplanationPtr));
+    }
+
     return MAKE_UNIQUE(std::move(cexplanation));
+}
+
+// The definitions of the neuron variables that the scope constraints use, transitively (the variables of the
+// definitions too): of the fixed neurons (explicitly or implied) the linear ones, of the others their ReLUs
+std::vector<PTRef> OpenSMTVerifier::OpenSMTImpl::makeDefinitionsOfUsedNeuronVars() const {
+    // The other explanation terms are over the inputs only
+    if (scopeConstraints.empty()) { return {}; }
+    // Otherwise the scope constraints contain the terms of the neurons, not their variables
+    if (storingNeuronTerms()) { return {}; }
+    assert(verifier.encodingNeuronVars());
+
+    PTRef zero = logic->getTerm_RealZero();
+    auto const makeDefinition = [&](PTRef var) {
+        if (auto it = fixedNeuronVarDefinitionsMap.find(var); it != fixedNeuronVarDefinitionsMap.end()) {
+            return it->second;
+        }
+        PTRef input = neuronVarInputsMap.at(var);
+        PTRef relu = logic->mkIte(logic->mkGeq(input, zero), input, zero);
+        return logic->mkEq(var, relu);
+    };
+
+    std::vector<std::pair<std::pair<LayerIndex, NodeIndex>, PTRef>> definitions;
+    std::vector<PTRef> stack;
+    std::unordered_set<PTRef, PTRefHash> visited;
+    auto const pushUsedNeuronVars = [&](PTRef term) {
+        for (PTRef var : variables(*logic, term)) {
+            auto it = neuronVarsMap.find(var);
+            if (it == neuronVarsMap.end()) { continue; }
+            if (not visited.insert(var).second) { continue; }
+            definitions.emplace_back(it->second, makeDefinition(var));
+            stack.push_back(definitions.back().second);
+        }
+    };
+
+    for (PTRef constr : scopeConstraints) {
+        pushUsedNeuronVars(constr);
+    }
+    while (not stack.empty()) {
+        PTRef def = stack.back();
+        stack.pop_back();
+        pushUsedNeuronVars(def);
+    }
+
+    std::ranges::sort(definitions, {}, [](auto const & posDef) { return posDef.first; });
+
+    std::vector<PTRef> res;
+    res.reserve(definitions.size());
+    for (auto & [pos, def] : definitions) {
+        res.push_back(def);
+    }
+
+    return res;
 }
 
 std::unique_ptr<UnsatCore> OpenSMTVerifier::OpenSMTImpl::getUnsatCore() const {
