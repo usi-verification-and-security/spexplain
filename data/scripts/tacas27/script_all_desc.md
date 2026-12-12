@@ -363,14 +363,18 @@ relax the sample: `relaxed_features.py` on the explanations of `run-verix-plus` 
 - Only the convex explanations are measured, exactly, by linear programming (scipy, HiGHS) on the parsed
   explanations (floating point, an outer width below 1e-6 counts as fixed; the syntactic equalities are exact).
   The others are counted (the columns `Convex`, `Non-convex` in the CSV, `Conv.` in the LaTeX table): disjunctions such as `(not (and ...))`, `ite` (e.g. the inlined unfixed neurons of
-  fix-all-no-vars), and the explanations with neuron variables `l<k>_n<j>` that do not fix them.
-- The neuron variables (fix-all and hybrid of the deeper models) that the explanation defines, by equalities
-  `(= l<k>_n<j> ...)` or by the constraints annotated with `(! ... :neuron l<k>_n<j>)`, are eliminated; the others
-  (all of them in the current explanations) need the model (`--model`, NNet only), otherwise they are their ReLUs,
-  i.e. not convex: an explanation is convex if it implies the activation condition of the sample for every neuron that it depends on
-  (as the engine adds for the fixed ones), layer by layer; the neurons are then substituted numerically as the
-  linear functions of the inputs that they are (without the blow-up of inlining their terms). `spexplain interpret`
-  does the same with `--model` (`interpret/neurons.py`), and fails on the non-convex explanations.
+  fix-all-no-vars), the explanations that span both phases of a neuron (below), and the incomplete ones, with neuron
+  variables that they do not define (kind `undefined` in the caches, counted as non-convex).
+- The neuron variables (fix-all and hybrid of the deeper models) are auxiliaries of the explanation, `_l<k>_n<j>`,
+  not the neurons of the network `l<k>_n<j>` (the variables of the engine's encoding). Those that the explanation
+  defines, by equalities `(= _l<k>_n<j> ...)` (the engine adds the definitions of the fixed neurons) or by the
+  constraints annotated with `(! ... :neuron _l<k>_n<j>)`, are eliminated. The engine also adds the ReLU relations
+  (`ite`) of the unfixed neurons that the explanation uses (the unstable ones, which fix-all does not fix, and
+  transitively their inputs), so that it defines all its neuron variables: the explanation is convex if it implies
+  the activation condition of one branch of each of them (by an LP, up to the floating-point errors), the neuron is
+  then its linear piece; otherwise it is not convex (it spans both phases of the neuron). The model is not needed.
+  `spexplain interpret` does the same (`interpret/formula.py`, `interpret/neurons.py`), and fails on the non-convex
+  explanations.
 - The outer widths of the non-interval explanations (ours) need two LPs per feature (about 30 s per mnist
   explanation), so only of the models of `OUTER_FILTER` (default: the tabular benchmarks and mnist 50x1, 50x4;
   empty: none); the counts need one LP per explanation and per neuron, the inner widths and the Linf diameter
