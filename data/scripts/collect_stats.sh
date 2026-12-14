@@ -110,11 +110,40 @@ AVG_TIME_MAX_WIDTH=${#AVG_TIME_CAPTION}
 AVG_PAR2_CAPTION='PAR-2'
 AVG_PAR2_MAX_WIDTH=${#AVG_PAR2_CAPTION}
 
+## The mean number of the terms (Boolean atoms) of the explanations, as the engine counts them
+## (OpenSMTVerifier::termSizeOf): and/or sum their arguments, not its argument, any other term counts 1
+## (e.g. a relation with any arithmetic inside, ite included); the lines of the failed samples (<null>, ...) count 0
 function compute_term_size {
     local phi_file="$1"
     local n_lines=$2
 
-    grep -o '=' "$phi_file" | wc -l | { tr -d '\n'; printf "/$n_lines\n"; } | bc -l | xargs -I{} printf $FORMAT_nterms {}
+    awk -v n_lines=$n_lines -v format="$FORMAT_nterms" '
+        function connective(op) { return op == "and" || op == "or" || op == "not" }
+        !/^\(/ { next }
+        {
+            gsub(/\(/, " ( ")
+            gsub(/\)/, " ) ")
+            n = split($0, tokens, " ")
+            depth = 0
+            for (i = 1; i <= n; i++) {
+                token = tokens[i]
+                if (token == "(") {
+                    head[++depth] = ""
+                    sum[depth] = 0
+                } else if (token == ")") {
+                    size = connective(head[depth]) ? sum[depth] : 1
+                    if (--depth == 0) total += size
+                    else if (connective(head[depth])) sum[depth] += size
+                } else if (head[depth] == "") {
+                    head[depth] = token
+                } else if (connective(head[depth])) {
+                    ## A Boolean constant or variable
+                    sum[depth]++
+                }
+            }
+        }
+        END { printf format, total / n_lines }
+    ' "$phi_file"
 }
 
 function compute_mb_size {
