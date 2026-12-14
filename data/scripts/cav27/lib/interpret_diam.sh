@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 ## Fig. 11: the diameter of the heart_attack and loan explanations, from the results of the mode
 ## USAGE: bash lib/interpret_diam.sh [<mode>]   (default: smoke)
-## The figures go to data/output/<mode>/
+## The figures go to data/output/cav27/<mode>/
 
 SCRIPT=$(realpath "$0")
 CAV_DIR=$(dirname "$(dirname "$SCRIPT")")
@@ -17,7 +17,7 @@ PYTHON=${PYTHON:-$ROOT_DIR/venv/bin/python}
 MODE=${1:-smoke}
 source "$CAV_DIR/lib/modes.sh"
 
-export OUTPUT_DIR="$DATA_DIR/output/$MODE"
+export OUTPUT_DIR="$DATA_DIR/output/cav27/$MODE"
 
 mkdir -p "$OUTPUT_DIR" >/dev/null || exit $?
 

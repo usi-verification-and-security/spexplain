@@ -16,7 +16,7 @@
 ## The jobs whose worst case alone exceeds NODE_TIME_LIMIT (e.g. the ucore jobs of full) are listed by id,
 ## and their batches capped to it: they may be killed with the batch, and --resume restarts them from scratch;
 ## also those that exceed it only with TIME_MARGIN are reported.
-## The batches go to the index data/logs/runme/<mode>/distributed-<action>.txt (also printed).
+## The batches go to the index data/logs/cav27/<mode>/distributed-<action>.txt (also printed).
 ##
 ## Options:
 ##   --resume  resubmit only the batches of the index with remaining jobs, each with --resume
@@ -125,7 +125,7 @@ function to_secs {
 LIMIT_SECS=$(to_secs $NODE_TIME_LIMIT)
 TARGET_SECS=$(( $LIMIT_SECS*$BATCH_TIME_TARGET/100 ))
 
-INDEX="$DATA_DIR/logs/runme/$MODE/distributed-$ACTION.txt"
+INDEX="$DATA_DIR/logs/cav27/$MODE/distributed-$ACTION.txt"
 
 ## <index> -> the batches, without the comments: <batch> <time> <jobs/slots> <worst case> <filter>
 function read_batches {

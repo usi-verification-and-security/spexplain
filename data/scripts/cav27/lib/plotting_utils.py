@@ -3,26 +3,27 @@ import re
 import numpy as np
 import pandas as pd
 
-def rename_method_algorithm(method, algorithm):
-    #     f"{method} - {rename_alg(algorithm)}"
+# The labels of the Itp algorithms and of the epsilons
+alg_mapping = {
+    'weaker': r'$\mathtt{weaker}$',
+    'weak': r'$\mathtt{weak}$',
+    'mid': r'$\mathtt{mid}$',
+    'strong': r'$\mathtt{strong}$',
+    'stronger': r'$\mathtt{stronger}$',
+    'e=1': r'$\epsilon=100\%$',
+    'e=0.25': r'$\epsilon=25\%$',
+    'e=0.05': r'$\epsilon=5\%$',
+}
+
+
+def rename_algorithm(algorithm):
     if algorithm.startswith(' '):
         algorithm = algorithm[1:]
-    alg_mapping = {
-        'weaker': r'$\mathtt{weaker}$',
-        'weak': r'$\mathtt{weak}$',
-        'mid': r'$\mathtt{mid}$',
-        'strong': r'$\mathtt{strong}$',
-        'stronger': r'$\mathtt{stronger}$',
-        'e=1': r'$\epsilon=100\%$',
-        'e=0.05': r'$\epsilon=5\%$',
-        'e=0.005': r'$\epsilon=0.5\%$',
-    }
-    try:
-        alg_str = alg_mapping[algorithm]
-    except KeyError:
-        alg_str = algorithm
-    ret_str = method + ' - ' + alg_mapping.get(algorithm, algorithm)
-    return ret_str
+    return alg_mapping.get(algorithm, algorithm)
+
+
+def rename_method_algorithm(method, algorithm):
+    return method + ' - ' + rename_algorithm(algorithm)
 
 # def rename_alg(algorithm):
 #     print(algorithm)
@@ -91,6 +92,15 @@ def rename_itp(df):
     df = df.sort_values(by=['Experiment Name', 'Model Size'])
     return df
 
+def split_epsilon(df):
+    # The experiments within the box around the sample (cav27/runme.sh) have the suffix _eps<percent>, e.g.
+    # 'fix-all/itp_aweak_bstrong_eps25': moves it into the column 'Epsilon' (e.g. '25%'; '100%' without the box)
+    eps = df['Experiment Name'].str.extract(r'_eps([0-9.]+)$')[0]
+    df['Epsilon'] = (eps + '%').fillna('100%')
+    df['Experiment Name'] = df['Experiment Name'].str.replace(r'_eps[0-9.]+$', '', regex=True)
+    return df
+
+
 plot_colors = {'Naive': 'blue', 'Direct': 'blue', 'Fix-all': 'red', 'Guide-all': 'green', 'Hybrid': 'orange', rename_single_methods('VeriX Incomplete Random'): 'red', rename_single_methods( 'VeriX Complete Sensitivity'): 'red'}
 
 def rename_task_name(task):
@@ -145,12 +155,12 @@ timeouts = {'heart_attack': 300, 'obesity': 300, 'loan': 300, 'mnist': 600, 'cif
 
 def draw_timeout_lines(ax, task):
     # Horizontal reference line of a PAR-2 plot at the timeout per sample, labeled at the right end. Its color is
-    # not used by any method (plot_colors) or epsilon (epsilon_colors), and it is drawn over the data to stay visible.
+    # not used by any method (plot_colors, verix_color), and it is drawn over the data to stay visible.
     # Call it after setting the y-limits: a timeout above the shown range is not drawn.
     timeout = timeouts[task.lower().replace(' ', '_').removesuffix('_200')]
     if timeout > ax.get_ylim()[1]:
         return
-    ax.axhline(timeout, color='teal', linestyle='--', linewidth=1.5, zorder=3)
+    ax.axhline(timeout, color='teal', linestyle='-.', linewidth=1.5, zorder=3)
     ax.text(0.99, timeout, f'timeout ({timeout:g} s)', transform=ax.get_yaxis_transform(), ha='right', va='bottom',
             color='teal', fontsize=tick_fs - 2, zorder=4, bbox=dict(facecolor='white', edgecolor='none', alpha=0.8, pad=1))
 
@@ -165,26 +175,27 @@ def draw_model_names(ax, model_x):
     top.set_xticklabels([m for m, _ in model_x], fontsize=tick_fs - 2, rotation=45, ha='left', rotation_mode='anchor')
 
 
-# Common line format of all plots. Our methods are solid lines, colored by method (plot_colors); VeriX+ lines are
-# dashed and colored by epsilon. Markers are hollow and tell apart the Itp algorithms when a plot shows several of
-# them, otherwise the methods; for VeriX+ they tell apart the epsilons.
+# Common line format of all plots. Lines are colored by method (plot_colors; VeriX+: verix_color), and their style
+# tells apart the epsilons, the same for ours and VeriX+ (epsilon_linestyles; solid without an epsilon). Markers are
+# hollow and tell apart the Itp algorithms when a plot shows several of them, otherwise the methods.
 line_width = 1.5
 marker_size = 8
 method_markers = {'Direct': 'd', 'Guide-all': '^', 'Fix-all': 'v', 'Hybrid': 'x'}
 itp_markers = {'weaker': 'd', 'weak': '^', 'mid': 'v', 'strong': 'x', 'stronger': 'o'}
-epsilon_colors = {'100%': 'purple', '5%': 'saddlebrown', '0.5%': 'gray'}
-epsilon_markers = {'100%': 'o', '5%': 'd', '0.5%': '^'}
+epsilon_linestyles = {'100%': '-', '25%': '--', '5%': ':'}
+verix_color = 'purple'
+verix_marker = 'o'
 
 
-def our_line_style(method, algorithm, several_itps):
+def our_line_style(method, algorithm, several_itps, epsilon=None):
     marker = itp_markers.get(algorithm, 'o') if several_itps else method_markers.get(method, 'o')
     return dict(color=plot_colors.get(method, 'black'), marker=marker, markerfacecolor='none',
-                markersize=marker_size, linestyle='-', linewidth=line_width)
+                markersize=marker_size, linestyle=epsilon_linestyles.get(epsilon, '-'), linewidth=line_width)
 
 
-def verix_line_style(epsilon, linestyle='--'):
-    return dict(color=epsilon_colors.get(epsilon, 'black'), marker=epsilon_markers.get(epsilon, 'X'),
-                markerfacecolor='none', markersize=marker_size, linestyle=linestyle, linewidth=line_width)
+def verix_line_style(epsilon):
+    return dict(color=verix_color, marker=verix_marker, markerfacecolor='none', markersize=marker_size,
+                linestyle=epsilon_linestyles.get(epsilon, '-'), linewidth=line_width)
 
 
 # Font sizes

@@ -9,10 +9,10 @@
 ## Actions:
 ##   run            run the experiments of the mode
 ##   run-verix-plus run VeriX-plus on the mode's models and datasets (VERIX_NAMES in modes.sh: all),
-##                  with the mode's timeouts and the perturbations epsilon 1, 0.05 and 0.005,
+##                  with the mode's timeouts and the perturbations epsilon 1, 0.25 and 0.05 (as the boxes of ours),
 ##                  as jobs of the same kind of queue as run (see verix/verix1.sh), configured as the original
 ##                  experiments: the random traversal, Marabou without Gurobi (as in the image docker/tacas27):
-##                  data/explanations/<name>/<width>x<depth>/<dataset>/verix/eps{100,5,0.5}.phi.txt
+##                  data/explanations/<name>/<width>x<depth>/<dataset>/verix/eps{100,25,5}.phi.txt
 ##   collect-stats  collect the stats of the mode's finished experiments with collect_stats.sh,
 ##                  one file per benchmark (50x and 200x): <STATS_DIR>/<mode>/<name>.txt,
 ##                  and of the CNN models: <STATS_DIR>/<mode>/<name>_cnn.txt;
@@ -20,45 +20,52 @@
 ##   plot-performance
 ##                  plot the PAR-2 per model of the collected stats with plot_fc_stats.py
 ##                  and, of the CNN models, plot_cnn_stats.py:
-##                  data/output/<mode>/fig-*.pdf, with the tables as
-##                  data/output/<mode>/fig-5-performance-plots_<name>.csv and
-##                  data/output/<mode>/fig-9_CNN_performance-plots_<name>_cnn.csv (run collect-stats first);
-##                  with the results of run-verix-plus of the mode, also their run times as
-##                  data/output/<mode>/fig-8_comparison-plots_<name>[200]_verix.csv and the comparison
-##                  with plot_compare_with_verix_plus.py
-##   interpret      make the interpretation figures from the mode's explanations with
+##                  data/output/cav27/<mode>/fig-*.pdf, with the tables as
+##                  data/output/cav27/<mode>/fig-5-performance-plots_<name>.csv and
+##                  data/output/cav27/<mode>/fig-9_CNN_performance-plots_<name>_cnn.csv (run collect-stats first);
+##                  (all at 100%, i.e. without the boxes); and the comparison with plot_compare_with_verix_plus.py:
+##                  ours and VeriX-plus at every epsilon (ours only without the results of run-verix-plus of the
+##                  mode; with them, also their run times as
+##                  data/output/cav27/<mode>/fig-8_comparison-plots_<name>[200]_verix.csv)
+##   interpret      make the interpretation figures from the mode's explanations, ours and VeriX-plus per epsilon
+##                  in Figs. 6 and 7, with
 ##                  lib/interpret_norm.sh (Fig. 7, mnist), lib/interpret_diam.sh (Fig. 11, heart_attack and loan),
 ##                  lib/interpret_variants.sh (Fig. 6, heart_attack and loan)
 ##                  and lib/interpret_ucore.sh (Fig. 10, heart_attack):
-##                  data/output/<mode>/* (after run and run-verix-plus)
+##                  data/output/cav27/<mode>/* (after run and run-verix-plus)
 ##   relaxed-features
 ##                  the relaxed features of the mode's explanations of run-verix-plus and of ours as in Fig. 8
-##                  (naive/guide-all/fix-all/hybrid, itp_aweak_bstrong), with relaxed_features.py:
+##                  (naive/guide-all/fix-all/hybrid, itp_aweak_bstrong, also within the boxes 25% and 5%: the
+##                  configurations '<variant> <epsilon>'), with relaxed_features.py:
 ##                  the features not fixed to the value of the sample, the mean Linf diameter and inner and
 ##                  outer widths of the features within [0,1] (of the largest Linf ball around the sample, of
 ##                  the axis-parallel segments through the sample, of the projections),
 ##                  of the convex explanations, with the counts of the convex and the non-convex ones,
-##                  as data/output/<mode>/table-relaxed_<name>[200].{csv,tex} (see table_relaxed.py),
-##                  all of them in data/output/<mode>/table-relaxed.pdf (if pdflatex, tables_relaxed.tex);
+##                  as data/output/cav27/<mode>/table-relaxed_<name>[200].{csv,tex} (see table_relaxed.py),
+##                  all of them in data/output/cav27/<mode>/table-relaxed.pdf (if pdflatex, tables_relaxed.tex);
 ##                  the outer widths of the non-interval explanations (ours) only of the models of OUTER_FILTER;
 ##                  the results per explanation are kept in <STATS_DIR>/<mode>/relaxed/ (until they or
 ##                  relaxed_features.py change)
+##
+## Every mode runs the experiments of EXPERIMENTS_SPEC (cav27: the interpolants of plain_itp) as before, i.e. at 100%,
+## without a box, and the weak interpolant also within the boxes around the samples of the relative radii 25% and 5%
+## (itp_aweak_bstrong_eps{25,5}, with --domain-epsilon 0.25 and 0.05, see DOMAIN_EPSILON_EXPERIMENTS in lib/modes.sh),
+## of the .nnet models only (not the CNN models: the engine for ONNX networks lacks --domain-epsilon).
 ##
 ## Modes (see lib/modes.sh):
 ##   In every mode but smoke, run also runs the unsat cores of interpolants 'itp aweak, bstrong; ucore min'
 ##   (ucore_min_itp_aweak_bstrong) of heart_attack 50x1, naive and fix-all, as jobs of the queue,
 ##   with the timeout per explanation 20m
 ##   smoke     dataset <name>_s100_scaled_smoke.csv (the important samples);
-##             50x1-50x6 only, without cifar and gtsrb, guide-all/fix-all/hybrid/fix-all-no-vars,
-##             itp_aweak_bstrong,
+##             50x1-50x6 only, without cifar and gtsrb, guide-all/fix-all/hybrid,
+##             itp_aweak_bstrong (and within the boxes),
 ##             timeout per explanation 1m (tabular) or 5m (mnist)
 ##   short     as long, but dataset <name>_s100_scaled_short.csv (8 samples, the first 8 of long)
 ##             and timeouts per explanation 200s (tabular), 300s (mnist), 400s (cifar) and 600s (gtsrb)
 ##   long      dataset <name>_s100_scaled_long.csv (20 samples: those of short, then 12 more);
-##             50x: everything, 200x: itp_aweak_bstrong only
+##             50x: everything, 200x: itp_aweak_bstrong only (and within the boxes)
 ##   full      dataset <name>_s100_scaled.csv (100 samples); everything
 ## smoke, short and long leave out the deep models where naive or guide-all mostly times out.
-## fix-all-no-vars runs only for the 50x1-50x4 models of heart_attack, loan and mnist, in all modes.
 ## CNN (ONNX) models, as jobs of the same queue, in every mode (see CNN_* in lib/modes.sh):
 ##   mnist, cifar and gtsrb (smoke: mnist only), models/<name>/cnn-bench/{NS,NAB}1-6.onnx
 ##   (smoke: up to NS3 and NAB3), and in long and full also {S,AB}1-6.onnx,
@@ -80,14 +87,14 @@
 ## Env. variables (all optional):
 ##   CPU_PERCENTAGE    percentage of CPUs to use (default: 80)
 ##   CPUS              CPUs to take the percentage of (default: SLURM_CPUS_PER_TASK or all CPU threads)
-##   EXPERIMENTS_SPEC  experiments collection of 'everything' (default: plain_itp)
-##   VARIANTS_SPEC     variants collection of 'everything' (default: tacas27)
+##   EXPERIMENTS_SPEC  experiments collection of 'everything' (default: cav27)
+##   VARIANTS_SPEC     variants collection of 'everything' (default: cav27)
 ##   FILTER            regex over '<name>/<width>x<idx>/<variant>/<experiment>' job identifiers
-##   LOG_DIR           directory for the job list and the joblog (default: data/logs/runme/<mode>, and with
+##   LOG_DIR           directory for the job list and the joblog (default: data/logs/cav27/<mode>, and with
 ##                     FILTER its subdirectory named after it, e.g. filter-mnist_50x1 with the regex in filter.txt,
 ##                     so that batches by FILTER running at the same time have their own joblog and --resume);
 ##                     if set, it must differ between instances running at the same time
-##   STATS_DIR         collect-stats, plot-performance, relaxed-features: directory of the stats files (default: ./stats)
+##   STATS_DIR         collect-stats, plot-performance, relaxed-features: directory of the stats files (default: ./stats/cav27)
 ##   STATS_FILTER      collect-stats: regex over the job identifiers of the jobs to collect
 ##                     (default in modes.sh: naive/guide-all/fix-all/hybrid, itp_* experiments)
 ##   PYTHON            plot-performance: Python with matplotlib and pandas
@@ -186,8 +193,8 @@ done
 
 export CPU_PERCENTAGE=${CPU_PERCENTAGE:-80}
 
-export EXPERIMENTS_SPEC=${EXPERIMENTS_SPEC:-plain_itp}
-export VARIANTS_SPEC=${VARIANTS_SPEC:-tacas27}
+export EXPERIMENTS_SPEC=${EXPERIMENTS_SPEC:-cav27}
+export VARIANTS_SPEC=${VARIANTS_SPEC:-cav27}
 
 source "$SCRIPTS_DIR/lib/run"
 
@@ -522,6 +529,9 @@ function run_job {
         ## The unsat cores of interpolants (see UCORE_EXPERIMENTS in modes.sh) need OpenSMT
         local options=$OPTIONS
         [[ $experiment == ucore_* ]] && options+=" -V opensmt"
+        ## Within the box around the sample (DOMAIN_EPSILON_EXPERIMENTS in modes.sh): <experiment>_eps<percent>
+        [[ $experiment =~ _eps([0-9.]+)$ ]] &&
+            options+=" --domain-epsilon $(awk -v p=${BASH_REMATCH[1]} 'BEGIN { print p/100 }')"
 
         if [[ $model == *.onnx ]]; then
             ## The frozen engine for ONNX networks, with ../cnn/spec/variants
@@ -558,7 +568,7 @@ function action_run {
     check_activations || exit 1
     check_onnx_engine || exit 1
 
-    run_jobs "${LOG_DIR:-$DATA_DIR/logs/runme/$MODE}"
+    run_jobs "${LOG_DIR:-$DATA_DIR/logs/cav27/$MODE}"
 }
 
 ## <log dir> -> the name of its subdirectory for FILTER: the regex with the other characters than [A-Za-z0-9.-]
@@ -739,7 +749,7 @@ export -f collect_one
 ## Runs collect_stats.sh for every finished experiment of the mode's jobs and writes one table
 ## per variant directory, and one file per benchmark with both widths
 function action_collect_stats {
-    local stats_dir=${STATS_DIR:-$PWD/stats}/$MODE
+    local stats_dir=${STATS_DIR:-$PWD/stats/cav27}/$MODE
 
     ## One task per variant directory, in the order benchmark, width, depth, variant:
     ## <idx> <stats file> <header> <variant dir> <variant> <experiments>
@@ -880,9 +890,9 @@ function write_verix_csvs {
 }
 
 function action_plot_performance {
-    local stats_dir=${STATS_DIR:-$PWD/stats}/$MODE
+    local stats_dir=${STATS_DIR:-$PWD/stats/cav27}/$MODE
     local python=${PYTHON:-$(dirname "$DATA_DIR")/venv/bin/python}
-    local output_dir=$DATA_DIR/output/$MODE
+    local output_dir=$DATA_DIR/output/cav27/$MODE
     local plot_scripts=(plot_fc_stats.py plot_cnn_stats.py)
 
     printf "Stats:  %s\nPlots:  %s\n\n" "$stats_dir" "$output_dir"
@@ -898,18 +908,18 @@ function action_plot_performance {
         exit 1
     }
 
-    ## The comparison of our results with VeriX-plus, plot_compare_with_verix_plus.py, if there are the results
-    ## of run-verix-plus of the mode: it reads our stats like plot_fc_stats.py (also their timeouts),
+    ## The comparison of our results with VeriX-plus, plot_compare_with_verix_plus.py, also without the results of
+    ## run-verix-plus of the mode (then ours only): it reads our stats like plot_fc_stats.py (also their timeouts),
     ## and the CSVs of VeriX-plus of write_verix_csvs from the output directory.
     ## It writes output_dir/fig-8_comparison-plots_PAR-2_ours_vs_verix_plus_<layout>_<width>.pdf.
     local verix_csvs
     verix_csvs=$(write_verix_csvs "$output_dir") || exit 1
     if [[ -n $verix_csvs ]]; then
         printf "VeriX-plus run times%s:\n%s\n\n" "$( [[ $DRY_RUN == 1 ]] && printf " (would write)" )" "$(sed 's/^/  /' <<<"$verix_csvs")"
-        plot_scripts+=(plot_compare_with_verix_plus.py)
     else
-        printf "No results of run-verix-plus of the mode, no comparison with VeriX-plus.\n\n"
+        printf "No results of run-verix-plus of the mode: the comparison with VeriX-plus shows ours only.\n\n"
     fi
+    plot_scripts+=(plot_compare_with_verix_plus.py)
 
     local script
     [[ $DRY_RUN == 1 ]] && {
@@ -942,7 +952,7 @@ function run_interpretation {
     local script
     local failed=0
 
-    printf "\nInterpretation: %s\n" "$DATA_DIR/output/$MODE"
+    printf "\nInterpretation: %s\n" "$DATA_DIR/output/cav27/$MODE"
     for script in "${INTERPRET_SCRIPTS[@]}"; do
         printf "\nRunning: %s %s\n" "$script" $MODE
         "$BASH" "$CAV_DIR/lib/$script" $MODE || {
@@ -971,16 +981,16 @@ function action_interpret {
 ## The other tools, of run-<tool> (their results in the variant <tool>), with their labels in the tables
 RELAXED_TOOLS=(verix)
 declare -A RELAXED_TOOL_LABELS=([verix]=VeriX+)
-## Ours, as in Fig. 8 (plot_compare_with_sota.py)
+## Ours, as in Fig. 8 (plot_compare_with_verix_plus.py), also within the boxes (DOMAIN_EPSILON_EXPERIMENTS in modes.sh)
 RELAXED_OURS_VARIANTS=(naive guide-all fix-all hybrid)
-RELAXED_OURS_EXPERIMENT=itp_aweak_bstrong
+RELAXED_OURS_EXPERIMENTS=(itp_aweak_bstrong "${DOMAIN_EPSILON_EXPERIMENTS[@]}")
 
 ## Prints the explanations of the mode to analyze, one per line:
 ## <name> <width> <depth> <tool label> <configuration> <phi file> <dataset> <model> <cache file> <outer: 0/1>
 function relaxed_tasks {
-    local relaxed_dir=${STATS_DIR:-$PWD/stats}/$MODE/relaxed
+    local relaxed_dir=${STATS_DIR:-$PWD/stats/cav27}/$MODE/relaxed
     local outer_filter=${OUTER_FILTER-'^(heart_attack|obesity|loan)/|^mnist/50x[14]/'}
-    local width i name dataset depth model_id model dir tool experiment variant phi outer
+    local width i name dataset depth model_id model dir tool experiment variant phi outer config_suffix
     for width in ${WIDTHS[@]}; do
         set_mode_for_width $width || continue
 
@@ -1009,13 +1019,18 @@ function relaxed_tasks {
 
                 outer=0
                 [[ -n $outer_filter && $name/$model_id/ =~ $outer_filter ]] && outer=1
-                for variant in ${RELAXED_OURS_VARIANTS[@]}; do
-                    experiment=$RELAXED_OURS_EXPERIMENT
-                    [[ -n $FILTER && ! $name/$model_id/$variant/$experiment =~ $FILTER ]] && continue
-                    phi="$DATA_DIR/explanations/$dir/$variant/$experiment.phi.txt"
-                    [[ -s $phi ]] || continue
-                    printf "%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n" $name $width $depth Ours $variant "$phi" "$dataset" \
-                        "$model" "$relaxed_dir/$dir/$variant/$experiment$( (( $outer )) && printf .outer ).txt" $outer
+                ## The configurations grouped by the epsilon, e.g. 'fix-all' (100%), then 'fix-all 25%'
+                for experiment in ${RELAXED_OURS_EXPERIMENTS[@]}; do
+                    config_suffix=
+                    [[ $experiment =~ _eps([0-9.]+)$ ]] && config_suffix=" ${BASH_REMATCH[1]}%"
+                    for variant in ${RELAXED_OURS_VARIANTS[@]}; do
+                        [[ -n $FILTER && ! $name/$model_id/$variant/$experiment =~ $FILTER ]] && continue
+                        phi="$DATA_DIR/explanations/$dir/$variant/$experiment.phi.txt"
+                        [[ -s $phi ]] || continue
+                        printf "%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n" $name $width $depth Ours "$variant$config_suffix" \
+                            "$phi" "$dataset" "$model" \
+                            "$relaxed_dir/$dir/$variant/$experiment$( (( $outer )) && printf .outer ).txt" $outer
+                    done
                 done
             done
         done
@@ -1058,7 +1073,7 @@ function relaxed_one {
 export -f relaxed_one
 
 function action_relaxed_features {
-    local output_dir=$DATA_DIR/output/$MODE
+    local output_dir=$DATA_DIR/output/cav27/$MODE
 
     "$PYTHON" -c 'import numpy, scipy, pyparsing' 2>/dev/null || {
         printf "%s lacks numpy, scipy or pyparsing (as for spexplain interpret); set PYTHON to a Python that has them.\n" "$PYTHON" >&2
@@ -1082,7 +1097,7 @@ function action_relaxed_features {
 
     [[ $DRY_RUN == 1 ]] && {
         printf "DRY RUN - the explanation files:\n"
-        cut -f4,5,6,10 "$tasks" | sed "s|$DATA_DIR/explanations/||" | column -t
+        cut -f4,5,6,10 "$tasks" | sed "s|$DATA_DIR/explanations/||" | column -t -s$'\t'
         rm -f "$tasks"
         exit 0
     }
@@ -1175,7 +1190,7 @@ function action_run_verix_plus {
         printf "VeriX-plus cannot run, see above.\n\n" >&2
     }
 
-    run_jobs "${LOG_DIR:-$DATA_DIR/logs/runme/$MODE}/verix"
+    run_jobs "${LOG_DIR:-$DATA_DIR/logs/cav27/$MODE}/verix"
 }
 
 ########################################################################

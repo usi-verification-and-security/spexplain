@@ -66,6 +66,35 @@ function mode_includes_benchmark {
     return 0
 }
 
+## The epsilons [%], the same for ours and VeriX-plus (in the runs and in all the figures and tables): ours within the
+## box around the sample of the relative radius (--domain-epsilon; 100%: without the box, as all the other experiments),
+## VeriX-plus with the perturbation epsilon. The experiments within the boxes are also in spec/experiments/cav27.
+EPSILON_PERCENTS=(100 25 5)
+
+## <percent> -> the fraction, e.g. 25 -> 0.25
+function percent_to_fraction {
+    awk -v p=$1 'BEGIN { print p/100 }'
+}
+
+## <experiment> <percent> -> the experiment within the box of the epsilon, e.g. itp_aweak_bstrong_eps25;
+## the experiment itself for 100%
+function epsilon_experiment {
+    local experiment=$1
+    local percent=$2
+
+    if (( $percent == 100 )); then
+        printf "%s" $experiment
+    else
+        printf "%s_eps%s" $experiment $percent
+    fi
+}
+
+## The experiments within the boxes (see run_job in runme.sh): the weak interpolant only; in every mode and width
+DOMAIN_EPSILON_EXPERIMENTS=()
+for _p in ${EPSILON_PERCENTS[@]}; do
+    (( $_p == 100 )) || DOMAIN_EPSILON_EXPERIMENTS+=($(epsilon_experiment itp_aweak_bstrong $_p))
+done
+
 ## Sets MODE_VARIANTS and MODE_EXPERIMENTS of the mode for the width
 ## Returns 1 if the mode skips the width
 function set_mode_for_width {
@@ -77,11 +106,11 @@ function set_mode_for_width {
     case $MODE in
     smoke)
         (( $width == 50 )) || return 1
-        MODE_VARIANTS=(guide-all fix-all hybrid fix-all-no-vars)
-        MODE_EXPERIMENTS=(itp_aweak_bstrong)
+        MODE_VARIANTS=(guide-all fix-all hybrid)
+        MODE_EXPERIMENTS=(itp_aweak_bstrong "${DOMAIN_EPSILON_EXPERIMENTS[@]}")
         ;;
     short|long)
-        (( $width == 50 )) || MODE_EXPERIMENTS=(itp_aweak_bstrong)
+        (( $width == 50 )) || MODE_EXPERIMENTS=(itp_aweak_bstrong "${DOMAIN_EPSILON_EXPERIMENTS[@]}")
         ;;
     esac
 
@@ -97,12 +126,6 @@ function is_excluded {
     local width=$2
     local depth=$3
     local variant=$4
-
-    ## In all modes: fix-all-no-vars only for the 50x1-50x4 models of heart_attack, loan and mnist
-    [[ $variant == fix-all-no-vars ]] && {
-        [[ $name =~ ^(heart_attack|loan|mnist)$ ]] && (( $width == 50 && $depth <= 4 )) && return 1
-        return 0
-    }
 
     ## In smoke: only the models up to 50x6
     is_smoke_mode && (( $depth > 6 )) && return 0
@@ -137,7 +160,7 @@ function is_excluded {
 }
 
 ## collect-stats: only these jobs (regex over the job ids <name>/<width>x<depth>/<variant>/<experiment>):
-## naive, guide-all, fix-all and hybrid, the itp experiments only (no fix-all-no-vars, no unsat cores)
+## naive, guide-all, fix-all and hybrid, the itp experiments only (also within the boxes; no unsat cores)
 STATS_FILTER=${STATS_FILTER:-'^[^/]+/[^/]+/(naive|guide-all|fix-all|hybrid)/itp_'}
 
 ## The CNN (ONNX) models data/models/<name>/<CNN_MODEL_SET>/<family><depth>.onnx, run with the frozen
@@ -218,9 +241,14 @@ function mode_ucore_timeout_per {
 ## the variant 'verix' (as in is_excluded), for the benchmarks that it supports (see verix/verix1.py): all
 VERIX_NAMES=("${NAMES[@]}")
 ## The experiments, i.e. data/explanations/<name>/<model>/<dataset>/verix/<experiment>.phi.txt,
-## and their perturbations epsilon, as in the original experiments
-VERIX_EXPERIMENTS=(eps100 eps5 eps0.5)
-VERIX_EPSILONS=(1 0.05 0.005)
+## and their perturbations epsilon: EPSILON_PERCENTS, as the boxes of ours
+VERIX_EXPERIMENTS=()
+VERIX_EPSILONS=()
+for _p in ${EPSILON_PERCENTS[@]}; do
+    VERIX_EXPERIMENTS+=(eps$_p)
+    VERIX_EPSILONS+=($(percent_to_fraction $_p))
+done
+unset _p
 
 ## <name> <original sample> -> its index in the dataset of the mode (both 1-based),
 ## from data/datasets/mode_sample_maps.csv; returns 1 if the dataset lacks the sample

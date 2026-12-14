@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-## Fig. 6: slices of the naive, guide-all and fix-all-no-vars explanations of heart_attack and loan,
-## and of VeriX-plus with epsilon 0.05 (verix/eps5, of runme.sh run-verix-plus), from the results of the mode
+## Fig. 6: slices of the naive, guide-all and fix-all explanations of heart_attack and loan,
+## and of VeriX-plus (of runme.sh run-verix-plus), from the results of the mode, one figure per epsilon
+## (EPSILON_PERCENTS in modes.sh): ours within the box (100%: without it), VeriX-plus with the epsilon
 ## USAGE: bash lib/interpret_variants.sh [<mode>]   (default: smoke)
-## The figures go to data/output/<mode>/
+## The figures go to data/output/cav27/<mode>/
 
 SCRIPT=$(realpath "$0")
 CAV_DIR=$(dirname "$(dirname "$SCRIPT")")
@@ -18,7 +19,7 @@ PYTHON=${PYTHON:-$ROOT_DIR/venv/bin/python}
 MODE=${1:-smoke}
 source "$CAV_DIR/lib/modes.sh"
 
-export OUTPUT_DIR="$DATA_DIR/output/$MODE"
+export OUTPUT_DIR="$DATA_DIR/output/cav27/$MODE"
 
 mkdir -p "$OUTPUT_DIR" >/dev/null || exit $?
 
@@ -26,13 +27,11 @@ width=50
 
 ## The variants shown together in one figure
 VARIANTS=(
-    fix-all-no-vars
+    fix-all
     guide-all
     naive
 )
 strategy=itp_aweak_bstrong
-## The experiment of VeriX-plus shown together with them
-verix_experiment=eps5
 
 ## '<model_base> <sample> <var1> <var2>', the samples are those of the original s100 dataset (from 1);
 ## mode_sample gives their index in the mode's dataset
@@ -67,24 +66,30 @@ for l in 1 4; do
         model="$DATA_DIR/models/$model_base/${model_base}_${width}x$l.nnet"
         domains="$DATA_DIR/domains/$model_base/${model_base}.csv"
 
-        fexps=()
-        for variant in "${VARIANTS[@]}" verix; do
-            if [[ $variant == verix ]]; then
-                fexp="$EXPLANATION_DIR/$model_base/${width}x$l/$dataset_base/verix/${verix_experiment}.phi.txt"
-            else
-                fexp="$EXPLANATION_DIR/$model_base/${width}x$l/$dataset_base/$variant/${strategy}.phi.txt"
-            fi
-            [[ -r $fexp ]] || {
-                printf 'Skipping %s ...\n' "$fexp"
-                continue
-            }
-            fexps+=("$fexp")
-        done
-        (( ${#fexps[@]} )) || continue
+        for percent in ${EPSILON_PERCENTS[@]}; do
+            fexps=()
+            ## The epsilon in the legend: it may differ between the explanations
+            labels=()
+            for variant in "${VARIANTS[@]}" verix; do
+                if [[ $variant == verix ]]; then
+                    fexp="$EXPLANATION_DIR/$model_base/${width}x$l/$dataset_base/verix/eps${percent}.phi.txt"
+                else
+                    fexp="$EXPLANATION_DIR/$model_base/${width}x$l/$dataset_base/$variant/$(epsilon_experiment $strategy $percent).phi.txt"
+                fi
+                [[ -r $fexp ]] || {
+                    printf 'Skipping %s ...\n' "$fexp"
+                    continue
+                }
+                fexps+=("$fexp")
+                ## Not 100%: it restricts nothing (as the engine without the box)
+                labels+=("$( [[ $variant == verix ]] && printf VeriX+ || printf %s $variant )$( (( $percent == 100 )) || printf ' (ε=%s%%)' $percent )")
+            done
+            (( ${#fexps[@]} )) || continue
 
-        fimg="$OUTPUT_DIR/fig-6_${model_base}_${width}x${l}_${pick_char}-sample-${orig_s}_${strategy%%_*}_vars-${var1}-${var2}.png"
-        printf 'Generating %s ...\n' "$fimg"
-        "$PYTHON" "$SPEXPLAIN" interpret "${fexps[@]}" "slice vars $var1 $var2" "$dataset" --model "$model" --visualize fspace --samples $s --output-visualization "$fimg" -q || (( ++failed ))
+            fimg="$OUTPUT_DIR/fig-6_${model_base}_${width}x${l}_${pick_char}-sample-${orig_s}_eps${percent}_${strategy%%_*}_vars-${var1}-${var2}.png"
+            printf 'Generating %s ...\n' "$fimg"
+            "$PYTHON" "$SPEXPLAIN" interpret "${fexps[@]}" "slice vars $var1 $var2" "$dataset" --model "$model" --visualize fspace --labels "$(IFS=,; printf %s "${labels[*]}")" --samples $s --output-visualization "$fimg" -q || (( ++failed ))
+        done
     done
 done
 

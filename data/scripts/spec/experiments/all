@@ -127,6 +127,9 @@ EXPERIMENT_NAMES=(
     slice_x1_x5_ucore_min_itp_aweak_bstrong
     slice_x3_x12_ucore_min_itp_aweak_bstrong
     slice_x5_x8_ucore_min_itp_aweak_bstrong
+
+    itp_aweak_bstrong_eps25
+    itp_aweak_bstrong_eps5
 )
 
 #+ change to associative array right away? and rename 'all' to 'strategies'
@@ -255,4 +258,8 @@ EXPERIMENT_STRATEGIES=(
     'itp aweak, bstrong; ucore vars x1 x5, min; slice vars x1 x5'
     'itp aweak, bstrong; ucore vars x3 x12, min; slice vars x3 x12'
     'itp aweak, bstrong; ucore vars x5 x8, min; slice vars x5 x8'
+
+    ## Within the box around the sample: the same strategies, with --domain-epsilon 0.25 and 0.05 (cav27/runme.sh)
+    'itp aweak, bstrong'
+    'itp aweak, bstrong'
 )

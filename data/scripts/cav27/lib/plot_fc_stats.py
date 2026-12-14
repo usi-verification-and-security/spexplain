@@ -101,6 +101,9 @@ for (layout, (layout_tasks, grid, figsize)), name in [(l, w) for l in layouts.it
         data = data[data['Width'] == name].copy()
         # Without the unsat cores of interpolants of runme.sh (heart_attack 50x1 only)
         data = data[~data['Experiment Name'].str.contains('ucore_')]
+        # At 100% only, i.e. without the boxes around the samples (plot_compare_with_verix_plus.py shows them)
+        data = split_epsilon(data)
+        data = data[data['Epsilon'] == '100%']
         # if '200' in task:
             # data = data[data['Experiment Name'].str.contains(filter_experimnet)]
 

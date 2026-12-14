@@ -1,0 +1,11 @@
+## The experiments of cav27/runme.sh: the interpolants of plain_itp, and the weak one also within the boxes around
+## the samples of the relative radii 25% and 5% (the suffix _eps<percent>: cav27/runme.sh passes --domain-epsilon)
+EXPERIMENT_NAMES=(
+    itp_astronger_bstrong
+    itp_astrong_bstrong
+    itp_afactor_0.5_bstrong
+    itp_aweak_bstrong
+    itp_aweaker_bstrong
+    itp_aweak_bstrong_eps25
+    itp_aweak_bstrong_eps5
+)

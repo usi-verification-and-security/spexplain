@@ -3,7 +3,7 @@
 ## naive and fix-all, from the results of the mode
 ## (as explviz: python_scripts/visualization/plots/tacas27/heart_attack_ucore_weak_methods.pdf)
 ## USAGE: bash lib/interpret_ucore.sh [<mode>]   (default: smoke)
-## The figures go to data/output/<mode>/
+## The figures go to data/output/cav27/<mode>/
 
 SCRIPT=$(realpath "$0")
 CAV_DIR=$(dirname "$(dirname "$SCRIPT")")
@@ -19,7 +19,7 @@ PYTHON=${PYTHON:-$ROOT_DIR/venv/bin/python}
 MODE=${1:-smoke}
 source "$CAV_DIR/lib/modes.sh"
 
-export OUTPUT_DIR="$DATA_DIR/output/$MODE"
+export OUTPUT_DIR="$DATA_DIR/output/cav27/$MODE"
 
 mkdir -p "$OUTPUT_DIR" >/dev/null || exit $?
 

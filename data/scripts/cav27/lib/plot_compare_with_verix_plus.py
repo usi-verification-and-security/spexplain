@@ -5,7 +5,9 @@
 #   <output_dir>  the output directory of plot_fc_stats.py (default: <stats_dir>), e.g. data/output/short:
 #                 it holds the VeriX+ CSVs fig-8_comparison-plots_<task><suffix>_verix.csv (of `runme.sh
 #                 plot-performance`; <suffix> is '' for the 50x models and '200' for the 200x ones), and gets the
-#                 PDF plots fig-8_comparison-plots_PAR-2_ours_vs_verix_plus_<layout>_<family>.pdf
+#                 PDF plots fig-8_comparison-plots_PAR-2_ours_vs_verix_plus_<layout>_<family>.pdf, ours and VeriX+ at
+#                 every epsilon: ours within the box of the epsilon are the experiments <itp>_eps<percent> of
+#                 cav27/runme.sh, at 100% without the box
 import os
 import shutil
 import sys
@@ -68,14 +70,20 @@ ours_itp = ['weak']  # any of 'weaker', 'weak', 'mid', 'strong', 'stronger'
 
 # VeriX+: CSV columns are Algorithm, epsilon, layers (the model depth, from 1), PAR2 (as write_verix_csvs of
 # runme.sh). Only the IR algorithm is shown, i.e. the random traversal order, as run-verix-plus (the original
-# experiments); the legend does not name it. Drawn dashed, one color per epsilon (verix_line_style in plotting_utils.py).
+# experiments); the legend does not name it. One line style per epsilon, as of ours (verix_line_style in plotting_utils.py).
 verix_algorithm = 'IR'
 verix_name = 'VeriX+'
-epsilon_order = ['100%', '5%', '0.5%']
-epsilon_keys = {'100%': 'e=1', '5%': 'e=0.05', '0.5%': 'e=0.005'}
+epsilon_order = ['100%', '25%', '5%']
+epsilon_keys = {'100%': 'e=1', '25%': 'e=0.25', '5%': 'e=0.05'}
+
+
+def epsilon_label_suffix(epsilon):
+    # The epsilon in the legend, not 100%: it restricts nothing (ours without the box)
+    return '' if epsilon == '100%' else ', ' + rename_algorithm(epsilon_keys.get(epsilon, epsilon))
 
 
 def read_ours(task, width):
+    # All the epsilons, in the column 'Epsilon' (split_epsilon)
     path = os.path.join(ours_dir, f'{task}.txt')
     if not os.path.exists(path):
         print(f"Warning: {path} not found, no data of ours for {task}")
@@ -85,6 +93,7 @@ def read_ours(task, width):
     use_stats_timeouts(task, task_timeouts)
     data = data[data['Width'] == width].copy()
     data = rename_methods(data)
+    data = split_epsilon(data)
     data = rename_itp(data)
     data['Model Size'] = pd.to_numeric(data['Model Size'], errors='coerce')
     data['PAR-2'] = pd.to_numeric(data['PAR-2'], errors='coerce')
@@ -92,7 +101,8 @@ def read_ours(task, width):
                 & data['Model Size'].isin(shown_depths(task))].copy()
     data['_method_rank'] = data['Method'].map({m: i for i, m in enumerate(ours_methods)})
     data['_itp_rank'] = data['Experiment Name'].map({a: i for i, a in enumerate(ours_itp)}).astype(int)
-    return data.sort_values(by=['_method_rank', '_itp_rank', 'Model Size']) if len(data) else None
+    data['_eps_rank'] = data['Epsilon'].map({e: i for i, e in enumerate(epsilon_order)})
+    return data.sort_values(by=['_method_rank', '_itp_rank', '_eps_rank', 'Model Size']) if len(data) else None
 
 
 def read_verix(task, suffix):
@@ -112,6 +122,8 @@ def read_verix(task, suffix):
 
 # Only the all_tasks layout is plotted, for every model family
 shown_layouts = ['all_tasks']
+# The order of the legend entries: by the method (VeriX+ last), the Itp algorithm, then the epsilon
+legend_ranks = {}
 for (layout, (tasks, n_rows)), (family, (width, suffix)) in (
         ((l, layouts[l]), f) for l in shown_layouts for f in families.items()):
     ncols = int(np.ceil(len(tasks) / n_rows))
@@ -132,14 +144,20 @@ for (layout, (tasks, n_rows)), (family, (width, suffix)) in (
         layers = set()  # model depths, for the top x-axis
         n_relus = int(width)  # ReLUs per hidden layer
         if ours is not None:
-            for (method, algorithm), group in ours.groupby(['Method', 'Experiment Name'], sort=False, observed=True):
-                ax.plot(group['Model Size'] * n_relus, group['PAR-2'], label=rename_method_algorithm(method, algorithm),
-                        **our_line_style(method, algorithm, len(ours_itp) > 1))
+            # The line styles tell apart the epsilons, as of VeriX+
+            for (method, algorithm, epsilon), group in ours.groupby(['Method', 'Experiment Name', 'Epsilon'], sort=False,
+                                                                    observed=True):
+                label = rename_method_algorithm(method, algorithm) + epsilon_label_suffix(epsilon)
+                legend_ranks[label] = (ours_methods.index(method), ours_itp.index(algorithm),
+                                       epsilon_order.index(epsilon))
+                ax.plot(group['Model Size'] * n_relus, group['PAR-2'], label=label,
+                        **our_line_style(method, algorithm, len(ours_itp) > 1, epsilon))
             layers |= set(ours['Model Size'].dropna().astype(int))
 
         if verix is not None:
             for epsilon, group in verix.groupby('epsilon', sort=False):
-                label = rename_method_algorithm(verix_name, epsilon_keys.get(epsilon, epsilon))
+                label = verix_name + epsilon_label_suffix(epsilon)
+                legend_ranks[label] = (len(ours_methods), 0, epsilon_order.index(epsilon))
                 ax.plot(group['layers'] * n_relus, group['PAR2'], label=label, **verix_line_style(epsilon))
             layers |= set(verix['layers'].dropna().astype(int))
 
@@ -159,6 +177,9 @@ for (layout, (tasks, n_rows)), (family, (width, suffix)) in (
     for ax in axes:
         for handle, label in zip(*ax.get_legend_handles_labels()):
             legend_entries.setdefault(label, handle)
+    legend_entries = dict(sorted(legend_entries.items(), key=lambda entry: legend_ranks[entry[0]]))
+    # One column per method and Itp algorithm (the legend is filled column by column), its epsilons in the rows
+    n_columns = len({rank[:2] for label, rank in legend_ranks.items() if label in legend_entries})
 
     fig.legend(
         legend_entries.values(),
@@ -167,7 +188,7 @@ for (layout, (tasks, n_rows)), (family, (width, suffix)) in (
         loc='upper center',
         title_fontsize=legend_fs + 2,
         bbox_to_anchor=(0.5, 0.0),
-        ncol=4,
+        ncol=max(n_columns, 1),
         columnspacing=0.8,
         fontsize=legend_fs,
         frameon=False
