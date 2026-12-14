@@ -142,8 +142,30 @@ def default_labels(paths, default='Explanation'):
     """
     stripped = [_strip_default_basename(path) for path in paths]
     if len(paths) == 1 and stripped[0] == Path(paths[0]):
-        return [default]
-    return make_labels(stripped) if paths else []
+        return [_with_epsilon(default, _epsilon(paths[0]))]
+    # The epsilons apart, so that the rest of the names have their common parts also if the epsilons differ
+    epsilons = [_epsilon(path) for path in stripped]
+    names = [re.sub(r'(?:^|(?<=/)|_)eps[0-9.]+((\.phi)?\.txt)$', r'\1', str(path)) for path in stripped]
+    labels = make_labels(names) if paths else []
+    return [_with_epsilon(label, epsilon) for label, epsilon in zip(labels, epsilons)]
+
+
+def _epsilon(path):
+    """The epsilon of the explanations (in percent) if their name ends with 'eps<percent>', e.g.
+    'fix-all/itp_eps5.phi.txt' or 'verix/eps5.phi.txt', otherwise None.
+    """
+    stem = re.sub(r'(\.phi)?\.txt$', '', Path(path).name)
+    match = re.search(r'(?:^|_)eps([0-9.]+)$', stem)
+    return match[1] if match else None
+
+
+def _with_epsilon(label, epsilon):
+    """The label with the epsilon, which may differ between the explanations of one plot,
+    e.g. 'fix-all' results in 'fix-all (ε=5%)'; not with 100%, which restricts nothing.
+    """
+    if epsilon is None or float(epsilon) == 100:
+        return label
+    return f'{label} (ε={epsilon}%)' if label else f'ε={epsilon}%'
 
 
 def output_kind_file(base, kind):
@@ -218,7 +240,7 @@ def make_parser():
                              "e.g. 'Low risk|High risk', otherwise the numbers of the classes)")
     parser.add_argument('--labels', metavar='<label>[,<label>]...',
                         help='labels of the explanations (default: from their paths without the common parts '
-                             'and the default names)')
+                             'and the default names, with the epsilon of a name ending with eps<percent>)')
     parser.add_argument('--samples-only', action='store_true',
                         help='visualize the samples and ignore the explanations (only for visualization techniques)')
     parser.add_argument('--exclude-samples', action='store_true',
