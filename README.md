@@ -380,6 +380,10 @@ and without a default basename `phi_` or `tphi_` at the start of their names
 or by the option `--labels <label>[,<label>]...`;
 a single explanations file is labelled `Explanation`,
 unless its name starts with a default basename (e.g., `tphi_min.txt` results in `min`);
+a name ending with `eps<percent>` adds the epsilon to the default label (except 100%, which restricts nothing),
+which may differ between the files
+(e.g., `fix-all/itp_eps5.phi.txt` and `guide-all/itp_eps25.phi.txt`
+result in `fix-all (ε=5%)` and `guide-all (ε=25%)`);
 the explanations `<null>` are omitted but still labelled.
 The axes are labelled by the names of the features (see `--visualization-domains`),
 and with `--visualization-domains`, they show the values in the real units.
