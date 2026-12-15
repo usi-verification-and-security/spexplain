@@ -257,6 +257,9 @@ Computing the file requires [PyTorch](https://pytorch.org)
 and the trained PyTorch model next to the NNet model with the extension `.pth`
 (e.g., `./data/models/mnist/mnist_200x1.pth`);
 the scripts that compute the file are in `./python_scripts/adversarial`.
+Regardless of these options, with `opensmt`, the activations of the neurons that are stable within the input domain
+(by interval bound propagation) are always fixed;
+their conditions are implied, hence not part of the explanations.
 
 ### `dump-psi`
 
