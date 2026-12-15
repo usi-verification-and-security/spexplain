@@ -2,8 +2,10 @@
 #define SPEXPLAIN_NETWORK_H
 
 #include <spexplain/common/Core.h>
+#include <spexplain/common/Rational.h>
 
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -58,6 +60,18 @@ public:
     Float getInputLowerBound(std::size_t node) const;
     Float getInputUpperBound(std::size_t node) const;
 
+    // Sound bounds of the inputs of the hidden neurons (before the ReLU) over the box of the inputs, of the network as
+    // the engine encodes it (cf. floatToRational), by interval bound propagation in exact rationals; per hidden layer
+    // (the first is layer 1)
+    struct NeuronInputBounds {
+        std::vector<Rational> lowers{};
+        std::vector<Rational> uppers{};
+    };
+    std::vector<NeuronInputBounds> computeHiddenNeuronInputBounds(Values const & inputLowers,
+                                                                  Values const & inputUppers) const;
+    // The same over the input domain, cached
+    std::vector<NeuronInputBounds> const & getHiddenNeuronInputBoundsInDomain() const;
+
     struct EvalConfig {
         bool storeHiddenNeuronValues{false};
     };
@@ -95,6 +109,7 @@ private:
     Values inputMaximums;
     Weights weights;
     Biases biases;
+    mutable std::optional<std::vector<NeuronInputBounds>> domainNeuronInputBoundsCache{};
 };
 
 Float getOutputValue(Network::Output::Values const &, std::size_t nodeIndex);

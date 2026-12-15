@@ -47,12 +47,20 @@ public:
     bool allowedNeuronVarsInExplanations() const { return _allowNeuronVarsInExplanations; }
 
     void fixNeuronActivation(LayerIndex, NodeIndex, bool activation);
+    // Fixed, and implied by the constraints that the explanations contain or assume (e.g. stable within the input
+    // domain), hence its condition is not part of the explanation; unlike the explicitly fixed ones, it does not
+    // affect the default encoding
+    void fixImpliedNeuronActivation(LayerIndex, NodeIndex, bool activation);
     void guideNeuronActivation(LayerIndex, NodeIndex, bool activation);
     // Do not insert neuron activation if one already exists
     bool tryFixNeuronActivation(LayerIndex, NodeIndex, bool activation);
     bool tryGuideNeuronActivation(LayerIndex, NodeIndex, bool activation);
 
+    // Explicitly fixed or implied
     std::optional<bool> getFixedNeuronActivation(LayerIndex, NodeIndex) const;
+    bool isImpliedNeuronActivation(LayerIndex layer, NodeIndex node) const {
+        return impliedNeuronActivations.contains(layer, node);
+    }
     std::optional<bool> getGuidedNeuronActivation(LayerIndex, NodeIndex) const;
 
     virtual void assertGroundModel() {}
@@ -120,6 +128,7 @@ protected:
     virtual void initImpl(spexplain::Network const &);
 
     spexplain::NetworkMap<bool> fixedNeuronActivations;
+    spexplain::NetworkMap<bool> impliedNeuronActivations;
     spexplain::NetworkMap<bool> guidedNeuronActivations;
 
     std::size_t checksCount{};

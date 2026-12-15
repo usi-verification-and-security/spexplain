@@ -439,6 +439,10 @@ void Framework::Expand::preprocessSampleModel(Sample::Idx idx, Network::Output c
             }
         }
     }
+
+    // Regardless of the above: stable within the domain, hence a sound simplification
+    std::size_t const nStable = fixStableNeuronActivations();
+    if (nStable > 0) { framework.getPrint().info() << "(" << nStable << " stable neurons) "; }
 }
 
 void Framework::Expand::assertGroundModel() {
@@ -464,6 +468,31 @@ void Framework::Expand::resetGroundModel() {
 void Framework::Expand::resetVerifier() {
     assert(verifierPtr);
     verifierPtr->reset();
+}
+
+std::size_t Framework::Expand::fixStableNeuronActivations() {
+    assert(verifierPtr);
+    // The bounds are of the network as encoded by OpenSMT
+    if (not dynamic_cast<xai::verifiers::OpenSMTVerifier *>(verifierPtr.get())) { return 0; }
+
+    auto const & network = framework.getNetwork();
+    auto const & allBounds = network.getHiddenNeuronInputBoundsInDomain();
+
+    auto & verifier = *verifierPtr;
+    std::size_t nStable = 0;
+    for (std::size_t i = 0; i < allBounds.size(); ++i) {
+        auto const layer = static_cast<xai::verifiers::LayerIndex>(i + 1);
+        auto const & bounds = allBounds[i];
+        for (std::size_t node = 0; node < bounds.lowers.size(); ++node) {
+            // At zero both phases agree
+            bool const active = (bounds.lowers[node] >= 0);
+            bool const inactive = (bounds.uppers[node] <= 0);
+            if (not active and not inactive) { continue; }
+            verifier.fixImpliedNeuronActivation(layer, node, active);
+            ++nStable;
+        }
+    }
+    return nStable;
 }
 
 void Framework::Expand::assertClassification(Network::Classification const & cls) {
