@@ -152,6 +152,74 @@ Float Network::getInputUpperBound(std::size_t nodeIndex) const {
     return inputMaximums.at(nodeIndex);
 }
 
+namespace {
+    // The bounds of w x + b over the box of x
+    std::pair<Rational, Rational> affineBounds(Network::Values const & nodeWeights, Float bias,
+                                               std::vector<Rational> const & prevLowers,
+                                               std::vector<Rational> const & prevUppers) {
+        assert(nodeWeights.size() == prevLowers.size());
+        assert(nodeWeights.size() == prevUppers.size());
+        Rational const b = floatToRational(bias);
+        Rational lower = b;
+        Rational upper = b;
+        for (std::size_t i = 0; i < nodeWeights.size(); ++i) {
+            Rational const w = floatToRational(nodeWeights[i]);
+            if (w >= 0) {
+                lower += w * prevLowers[i];
+                upper += w * prevUppers[i];
+            } else {
+                lower += w * prevUppers[i];
+                upper += w * prevLowers[i];
+            }
+        }
+        return {std::move(lower), std::move(upper)};
+    }
+} // namespace
+
+std::vector<Network::NeuronInputBounds> Network::computeHiddenNeuronInputBounds(Values const & inputLowers,
+                                                                                Values const & inputUppers) const {
+    assert(inputLowers.size() == nInputs());
+    assert(inputUppers.size() == nInputs());
+    std::size_t const nLayers_ = nLayers();
+
+    std::vector<NeuronInputBounds> res;
+    res.reserve(nHiddenLayers());
+    std::vector<Rational> prevLowers, prevUppers;
+    for (std::size_t i = 0; i < nInputs(); ++i) {
+        prevLowers.push_back(floatToRational(inputLowers[i]));
+        prevUppers.push_back(floatToRational(inputUppers[i]));
+    }
+    for (std::size_t layer = 1; layer < nLayers_ - 1; ++layer) {
+        assert(prevLowers.size() == getLayerSize(layer - 1));
+        NeuronInputBounds bounds;
+        std::size_t const layerSize = getLayerSize(layer);
+        for (std::size_t node = 0; node < layerSize; ++node) {
+            auto [lower, upper] =
+                affineBounds(weights[layer - 1][node], biases[layer - 1][node], prevLowers, prevUppers);
+            bounds.lowers.push_back(std::move(lower));
+            bounds.uppers.push_back(std::move(upper));
+        }
+
+        // ReLU, monotone
+        prevLowers.clear();
+        prevUppers.clear();
+        for (std::size_t node = 0; node < layerSize; ++node) {
+            prevLowers.push_back(bounds.lowers[node] < 0 ? Rational{0} : bounds.lowers[node]);
+            prevUppers.push_back(bounds.uppers[node] < 0 ? Rational{0} : bounds.uppers[node]);
+        }
+        res.push_back(std::move(bounds));
+    }
+
+    return res;
+}
+
+std::vector<Network::NeuronInputBounds> const & Network::getHiddenNeuronInputBoundsInDomain() const {
+    if (not domainNeuronInputBoundsCache) {
+        domainNeuronInputBoundsCache = computeHiddenNeuronInputBounds(inputMinimums, inputMaximums);
+    }
+    return *domainNeuronInputBoundsCache;
+}
+
 Network::Output Network::evaluate(Sample const & sample, EvalConfig const & conf) const {
     std::vector<Output::Values> allValues = computeOutputValues(sample, conf);
     assert(allValues.size() >= 1);

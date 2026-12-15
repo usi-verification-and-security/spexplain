@@ -38,6 +38,10 @@ void Verifier::fixNeuronActivation(LayerIndex layer, NodeIndex node, bool activa
     fixedNeuronActivations.insertOrAssign(layer, node, activation);
 }
 
+void Verifier::fixImpliedNeuronActivation(LayerIndex layer, NodeIndex node, bool activation) {
+    impliedNeuronActivations.insertOrAssign(layer, node, activation);
+}
+
 void Verifier::guideNeuronActivation(LayerIndex layer, NodeIndex node, bool activation) {
     guidedNeuronActivations.insertOrAssign(layer, node, activation);
 }
@@ -51,6 +55,8 @@ bool Verifier::tryGuideNeuronActivation(LayerIndex layer, NodeIndex node, bool a
 }
 
 std::optional<bool> Verifier::getFixedNeuronActivation(LayerIndex layer, NodeIndex node) const {
+    // The implied one first: it is sound, and they can differ only where both phases agree
+    if (auto optImplied = impliedNeuronActivations.tryGetAt(layer, node)) { return optImplied; }
     return fixedNeuronActivations.tryGetAt(layer, node);
 }
 
@@ -67,6 +73,7 @@ void Verifier::initImpl(spexplain::Network const & nw) {
     networkPtr = &nw;
 
     fixedNeuronActivations.setNetwork(nw);
+    impliedNeuronActivations.setNetwork(nw);
     guidedNeuronActivations.setNetwork(nw);
 }
 
@@ -78,6 +85,7 @@ void Verifier::resetSample() {
     resetSampleQuery();
     checksCount = 0;
     fixedNeuronActivations.clear();
+    impliedNeuronActivations.clear();
     guidedNeuronActivations.clear();
 }
 

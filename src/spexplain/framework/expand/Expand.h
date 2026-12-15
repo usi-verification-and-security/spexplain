@@ -95,6 +95,10 @@ protected:
     void resetSampleModel();
     void resetGroundModel();
 
+    // Fixes the neurons whose activation is stable within the input domain (their conditions are implied by the
+    // domain, which every explanation assumes, so they are not part of the explanation); returns their number
+    std::size_t fixStableNeuronActivations();
+
     void resetVerifier();
 
     void assertClassification(Network::Classification const &);

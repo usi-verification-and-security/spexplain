@@ -8,6 +8,7 @@
 #include <rewriters/Substitutor.h>
 
 #include <spexplain/common/Macro.h>
+#include <spexplain/common/Rational.h>
 #include <spexplain/framework/explanation/ConjunctExplanation.h>
 #include <spexplain/framework/explanation/opensmt/FormulaExplanation.h>
 
@@ -21,9 +22,7 @@ namespace xai::verifiers {
 
 using namespace opensmt;
 
-namespace { // Helper methods
-    FastRational floatToRational(Float value);
-}
+using spexplain::floatToRational;
 
 class OpenSMTVerifier::OpenSMTImpl {
 public:
@@ -288,17 +287,6 @@ std::string OpenSMTVerifier::explanationTermToSmtLib2String(PTRef const & term) 
  */
 
 namespace { // Helper methods
-    //+ convert exactly: std::to_string rounds to 6 decimals, which also applies to the samples and to the weights,
-    // biases and bounds of the network, e.g. tight explanations may then not contain the original sample
-    FastRational floatToRational(Float value) {
-        auto s = std::to_string(value);
-        char * rationalString;
-        opensmt::stringToRational(rationalString, s.c_str());
-        auto res = FastRational(rationalString);
-        free(rationalString);
-        return res;
-    }
-
     Verifier::Answer toAnswer(sstat res) {
         if (res == s_False) { return Verifier::Answer::UNSAT; }
         if (res == s_True) { return Verifier::Answer::SAT; }
@@ -551,7 +539,10 @@ PTRef OpenSMTVerifier::OpenSMTImpl::encodeNeuron(LayerIndex layer, NodeIndex nod
                                      " neuron condition that is false: layer=" + std::to_string(layer) +
                                      " node=" + std::to_string(node)};
         }
-        if (not logic->isTrue(cond)) { scopeConstraints.push_back(cond); }
+        // An implied condition is not part of the explanation
+        if (not logic->isTrue(cond) and not verifier.isImpliedNeuronActivation(layer, node)) {
+            scopeConstraints.push_back(cond);
+        }
 
         return neuronTerm;
     }
