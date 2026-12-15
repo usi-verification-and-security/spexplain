@@ -304,9 +304,10 @@ void Framework::Expand::operator()(Explanations & explanations, Network::Dataset
 
         auto const & output = data.getComputedOutput(idx);
 
+        setSampleDomain(data.getSample(idx));
         preprocessSampleModel(idx, output);
         assertSampleModel();
-        assertSampleDomain(data.getSample(idx));
+        assertSampleDomain();
 
         auto const & cls = output.classification;
         assertClassification(cls);
@@ -452,7 +453,7 @@ void Framework::Expand::preprocessSampleModel(Sample::Idx idx, Network::Output c
         }
     }
 
-    // Regardless of the above: stable within the domain, hence a sound simplification
+    // Regardless of the above: stable within the domain or the box, hence a sound simplification
     std::size_t const nStable = fixStableNeuronActivations();
     if (nStable > 0) { framework.getPrint().info() << "(" << nStable << " stable neurons) "; }
 }
@@ -482,32 +483,7 @@ void Framework::Expand::resetVerifier() {
     verifierPtr->reset();
 }
 
-std::size_t Framework::Expand::fixStableNeuronActivations() {
-    assert(verifierPtr);
-    // The bounds are of the network as encoded by OpenSMT
-    if (not dynamic_cast<xai::verifiers::OpenSMTVerifier *>(verifierPtr.get())) { return 0; }
-
-    auto const & network = framework.getNetwork();
-    auto const & allBounds = network.getHiddenNeuronInputBoundsInDomain();
-
-    auto & verifier = *verifierPtr;
-    std::size_t nStable = 0;
-    for (std::size_t i = 0; i < allBounds.size(); ++i) {
-        auto const layer = static_cast<xai::verifiers::LayerIndex>(i + 1);
-        auto const & bounds = allBounds[i];
-        for (std::size_t node = 0; node < bounds.lowers.size(); ++node) {
-            // At zero both phases agree
-            bool const active = (bounds.lowers[node] >= 0);
-            bool const inactive = (bounds.uppers[node] <= 0);
-            if (not active and not inactive) { continue; }
-            verifier.fixImpliedNeuronActivation(layer, node, active);
-            ++nStable;
-        }
-    }
-    return nStable;
-}
-
-void Framework::Expand::assertSampleDomain(Network::Sample const & sample) {
+void Framework::Expand::setSampleDomain(Network::Sample const & sample) {
     assert(sampleDomainIntervals.empty());
     auto const optEpsilon = framework.getConfig().getDomainEpsilon();
     if (not optEpsilon) { return; }
@@ -525,11 +501,60 @@ void Framework::Expand::assertSampleDomain(Network::Sample const & sample) {
         Float const hi = std::min(dHi, val + radius);
         assert(lo <= val and val <= hi);
         sampleDomainIntervals.emplace_back(lo, hi);
+    }
+}
 
+void Framework::Expand::assertSampleDomain() {
+    if (sampleDomainIntervals.empty()) { return; }
+
+    std::size_t const nVars = framework.varSize();
+    assert(sampleDomainIntervals.size() == nVars);
+    for (VarIdx idx = 0; idx < nVars; ++idx) {
+        auto const [dLo, dHi] = framework.getDomainInterval(idx).getBounds();
+        auto const [lo, hi] = sampleDomainIntervals[idx].getBounds();
         // Not explanation terms: the strategies cannot relax them, they are added to the explanation in the end
         if (lo > dLo) { verifierPtr->addLowerBound(0, idx, lo); }
         if (hi < dHi) { verifierPtr->addUpperBound(0, idx, hi); }
     }
+}
+
+std::size_t Framework::Expand::fixStableNeuronActivations() {
+    assert(verifierPtr);
+    // The bounds are of the network as encoded by OpenSMT
+    if (not dynamic_cast<xai::verifiers::OpenSMTVerifier *>(verifierPtr.get())) { return 0; }
+
+    auto const & network = framework.getNetwork();
+    // Without the box, the same for all samples
+    std::vector<Network::NeuronInputBounds> sampleDomainBounds;
+    if (not sampleDomainIntervals.empty()) {
+        std::size_t const nVars = framework.varSize();
+        Network::Values lowers, uppers;
+        lowers.reserve(nVars);
+        uppers.reserve(nVars);
+        for (auto const & ival : sampleDomainIntervals) {
+            lowers.push_back(ival.getLower());
+            uppers.push_back(ival.getUpper());
+        }
+        sampleDomainBounds = network.computeHiddenNeuronInputBounds(lowers, uppers);
+    }
+    auto const & allBounds =
+        sampleDomainIntervals.empty() ? network.getHiddenNeuronInputBoundsInDomain() : sampleDomainBounds;
+
+    auto & verifier = *verifierPtr;
+    std::size_t nStable = 0;
+    for (std::size_t i = 0; i < allBounds.size(); ++i) {
+        auto const layer = static_cast<xai::verifiers::LayerIndex>(i + 1);
+        auto const & bounds = allBounds[i];
+        for (std::size_t node = 0; node < bounds.lowers.size(); ++node) {
+            // At zero both phases agree
+            bool const active = (bounds.lowers[node] >= 0);
+            bool const inactive = (bounds.uppers[node] <= 0);
+            if (not active and not inactive) { continue; }
+            verifier.fixImpliedNeuronActivation(layer, node, active);
+            ++nStable;
+        }
+    }
+    return nStable;
 }
 
 void Framework::Expand::resetSampleDomain() {

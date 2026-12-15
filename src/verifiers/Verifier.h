@@ -47,8 +47,9 @@ public:
     bool allowedNeuronVarsInExplanations() const { return _allowNeuronVarsInExplanations; }
 
     void fixNeuronActivation(LayerIndex, NodeIndex, bool activation);
-    // Fixed, and implied by the scope (the scope constraints and the input domain), hence its condition is not part
-    // of the explanation; unlike the explicitly fixed ones, it does not affect the default encoding
+    // Fixed, and implied by the scope (the scope constraints, incl. the box of --domain-epsilon, and the input domain),
+    // hence its condition is not part of the explanation; unlike the explicitly fixed ones, it does not affect the
+    // default encoding
     void fixImpliedNeuronActivation(LayerIndex, NodeIndex, bool activation);
     void guideNeuronActivation(LayerIndex, NodeIndex, bool activation);
     // Do not insert neuron activation if one already exists

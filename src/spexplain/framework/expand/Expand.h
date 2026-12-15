@@ -104,12 +104,14 @@ protected:
     void resetGroundModel();
 
     // The box of --domain-epsilon around the sample, asserted as fixed constraints outside the explanation terms
-    void assertSampleDomain(Network::Sample const &);
+    void setSampleDomain(Network::Sample const &);
+    void assertSampleDomain();
     void resetSampleDomain();
-    std::unique_ptr<IntervalExplanation> makeSampleDomainExplanation() const;
-    // Fixes the neurons whose activation is stable within the input domain (their conditions are implied by the
-    // domain, which every explanation assumes, so they are not part of the explanation); returns their number
+    // Fixes the neurons whose activation is stable within the input domain, or within the box if any (their
+    // conditions are implied by the constraints that every explanation contains or assumes, so they are not part of
+    // the explanation); returns their number
     std::size_t fixStableNeuronActivations();
+    std::unique_ptr<IntervalExplanation> makeSampleDomainExplanation() const;
 
     void resetVerifier();
 
