@@ -415,10 +415,10 @@ void Framework::Expand::preprocessSampleModel(Sample::Idx idx, Network::Output c
     for (xai::verifiers::LayerIndex layer = 1; layer < nHiddenLayers + 1; ++layer) {
         xai::verifiers::NodeIndex const nNodes = network.getLayerSize(layer);
         for (xai::verifiers::NodeIndex node = 0; node < nNodes; ++node) {
-            bool const unstable = unstableHiddenNeuron(output, layer, node);
+            bool const borderline = borderlineHiddenNeuron(output, layer, node);
             bool const activated = activatedHiddenNeuron(output, layer, node);
 
-            // Guide even on unstable neurons
+            // Guide even on borderline neurons
             if (auto optGuideOne = config.tryGetGuidanceOfSampleNeuronActivationAt(idx, layer, node)) {
                 if (*optGuideOne) { verifier.guideNeuronActivation(layer, node, activated); }
             } else if (auto optGuideAll = config.tryGetGuidanceOfAllSampleNeuronActivationsAt(layer, node)) {
@@ -427,8 +427,8 @@ void Framework::Expand::preprocessSampleModel(Sample::Idx idx, Network::Output c
                 verifier.tryGuideNeuronActivation(layer, node, activated);
             }
 
-            // Do not fix unstable neurons
-            if (unstable) { continue; }
+            // Do not fix borderline neurons
+            if (borderline) { continue; }
 
             if (auto optFixOne = config.tryGetFixingOfSampleNeuronActivationAt(idx, layer, node)) {
                 if (*optFixOne) { verifier.fixNeuronActivation(layer, node, activated); }

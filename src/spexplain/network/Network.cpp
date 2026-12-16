@@ -290,7 +290,7 @@ bool activatedHiddenNeuron(Network::Output const & output, std::size_t layerNum,
     return value > Float{0};
 }
 
-bool unstableHiddenNeuron(Network::Output const & output, std::size_t layerNum, std::size_t nodeIndex) {
+bool borderlineHiddenNeuron(Network::Output const & output, std::size_t layerNum, std::size_t nodeIndex) {
     static constexpr Float epsilon = 1e-3;
 
     Float const value = getHiddenNeuronInputValue(output, layerNum, nodeIndex);

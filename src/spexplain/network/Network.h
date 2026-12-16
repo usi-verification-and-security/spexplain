@@ -111,7 +111,9 @@ inline Float getHiddenNeuronOutputValue(Network::Output const & output, std::siz
 }
 
 bool activatedHiddenNeuron(Network::Output const &, std::size_t layerNum, std::size_t nodeIndex);
-bool unstableHiddenNeuron(Network::Output const &, std::size_t layerNum, std::size_t nodeIndex);
+// Borderline: the neuron's input at the sample is close to the threshold of its activation
+// (called unstable in the prior notation, ATVA'26)
+bool borderlineHiddenNeuron(Network::Output const &, std::size_t layerNum, std::size_t nodeIndex);
 } // namespace spexplain
 
 #endif // SPEXPLAIN_NETWORK_H
