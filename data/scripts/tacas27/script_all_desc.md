@@ -369,10 +369,11 @@ relax the sample: `relaxed_features.py` on the explanations of `run-verix-plus` 
   not the neurons of the network `l<k>_n<j>` (the variables of the engine's encoding). Those that the explanation
   defines, by equalities `(= _l<k>_n<j> ...)` (the engine adds the definitions of the fixed neurons that the explanation uses) or by the
   constraints annotated with `(! ... :neuron _l<k>_n<j>)`, are eliminated. The engine also adds the ReLU relations
-  (`ite`) of the unfixed neurons that the explanation uses (the unstable ones, which fix-all does not fix, and
-  transitively their inputs), so that it defines all its neuron variables: the explanation is convex if it implies
-  the activation condition of one branch of each of them (by an LP, up to the floating-point errors), the neuron is
-  then its linear piece; otherwise it is not convex (it spans both phases of the neuron). The model is not needed.
+  (`ite`) of the unfixed neurons that the explanation uses (those that fix-all and hybrid leave unfixed: the
+  borderline ones, whose input at the sample is within 1e-3 of 0, in hybrid also those that the activations file does
+  not fix; and transitively their inputs), so that it defines all its neuron variables: the explanation is convex if
+  it implies the activation condition of one branch of each of them (by an LP, up to the floating-point errors), the
+  neuron is then its linear piece; otherwise it is not convex (it spans both phases of the neuron). The model is not needed.
   `spexplain interpret` does the same (`interpret/formula.py`, `interpret/neurons.py`), and fails on the non-convex
   explanations.
 - The outer widths of the non-interval explanations (ours) need two LPs per feature (about 30 s per mnist
