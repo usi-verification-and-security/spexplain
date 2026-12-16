@@ -234,6 +234,9 @@ def make_parser():
                              'optionally Var, Feature), only for the outputs of fspace and mathexpr')
     parser.add_argument('--model', metavar='<nn_model_fn>',
                         help='the classifier in the NNet format, for the decision regions of fspace')
+    parser.add_argument('--network-float', choices=('float32', 'float64'),
+                        help='the floating-point type of the executed network, in which --model is evaluated '
+                             '(default: float32); the explanations are always interpreted in float64')
     #+ extend or replace by a CSV file with the classes, as for --visualization-domains
     parser.add_argument('--class-labels', metavar='<label>[,<label>]...',
                         help="labels of all the classes (default: from the header of the dataset separated by '|', "
@@ -425,12 +428,14 @@ def main(args):
     if not fspace_visualization and opts.model is not None:
         warn('Option --model is ignored without the visualization fspace')
         opts.model = None
+    if opts.model is None and opts.network_float is not None:
+        warn('Option --network-float is ignored without --model')
     model = None
     if opts.model is not None:
         if not dataset:
             raise Error('Option --model requires the dataset')
-        from ..model import Model
-        model = Model(opts.model)
+        from ..model import DEFAULT_NETWORK_FLOAT, Model
+        model = Model(opts.model, opts.network_float or DEFAULT_NETWORK_FLOAT)
         if model.n_inputs() != dataset.n_features():
             raise Error(f'The number of the inputs of the model ({model.n_inputs()}) does not match the number '
                         f'of the features of the dataset ({dataset.n_features()})')
