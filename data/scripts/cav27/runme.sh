@@ -47,6 +47,9 @@
 ##                  the results per explanation are kept in <STATS_DIR>/<mode>/relaxed/ (until they or
 ##                  relaxed_features.py change)
 ##
+## To compare the tables of plot-performance of two runs (e.g. of two engines), also per method and epsilon:
+##   ./compare_performance.py <new output dir> <old output dir>   # e.g. two data/output/cav27/<mode>/
+##
 ## Every mode runs the experiments of EXPERIMENTS_SPEC (cav27: the interpolants of plain_itp) as before, i.e. at 100%,
 ## without a box, and the weak interpolant also within the boxes around the samples of the relative radii 25% and 5%
 ## (itp_aweak_bstrong_eps{25,5}, with --domain-epsilon 0.25 and 0.05, see DOMAIN_EPSILON_EXPERIMENTS in lib/modes.sh),
