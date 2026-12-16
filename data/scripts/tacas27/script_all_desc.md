@@ -461,6 +461,17 @@ family, `fig-9_CNN_performance-plots_PAR-2_<family>.pdf` (e.g. `narrow-avg-pool`
   (the same `read_stats` of `ploting_utils.py`, also the timeouts) and the `IR` rows of these CSVs, and writes
   `fig-8_comparison-plots_PAR-2_ours_vs_verix_plus_all_tasks_<width>.pdf` next to them.
 
+To compare two runs (e.g. two engines, or the same mode on another machine), compare their tables:
+
+```bash
+./compare_performance.py <new_output_dir> <old_output_dir>   # e.g. two data/output/<mode>/
+```
+
+It matches the rows of the `fig-5`/`fig-9` tables by their configuration and prints the rows of only one run, per
+column the number of differing rows and the largest differences (with the totals of the time and PAR-2), and per
+method the change of `#Terms` and the rows whose `%Fixed` differs. Differences of the time and PAR-2 within a few
+percent, and `%Completed` near the timeout changing both ways, are usually noise of the machine.
+
 ## Interpretation figures
 
 ```bash
@@ -568,6 +579,7 @@ per explanation, and with the perturbations epsilon 1, 0.05 and 0.005.
 - `../cnn/run1.sh`: one CNN job, with the engine of `make onnx`.
 - `plot_fc_stats.py`, `plot_cnn_stats.py`, `ploting_utils.py`: the plots of `plot-performance`.
 - `plot_compare_with_verix_plus.py`: the comparison with VeriX+ (not run yet by `plot-performance`).
+- `compare_performance.py`: compares the tables of `plot-performance` of two runs.
 - `runme_norm.sh`, `runme_diam.sh`, `runme_methodes.sh`, `runme_ucore.sh`: the interpretation figures of `interpret`.
 - `verix/`: the jobs of `run-verix-plus`.
 
