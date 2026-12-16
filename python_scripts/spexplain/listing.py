@@ -49,6 +49,10 @@ OPTIONS = [
                         help={'samples': 'the classifier in the NNet format, for the computed classes',
                               'classes': 'the classifier in the NNet format, for the number of the classes'}),
      ('samples', 'classes'), False),
+    (('--network-float',), dict(choices=('float32', 'float64'),
+                                help='the floating-point type of the executed network, in which --model is '
+                                     'evaluated (default: float32)'),
+     ('samples',), False),
     (('--no-pager',), dict(action='store_true',
                            help='do not page the output (default: through $PAGER or less if on a terminal)'),
      tuple(TARGETS), False),
@@ -168,11 +172,11 @@ def list_vars(opts):
     return rows, ()
 
 
-def load_model(path, dataset):
+def load_model(path, dataset, network_float=None):
     """The classifier in the NNet format, checked against the dataset."""
-    from .model import Model
+    from .model import DEFAULT_NETWORK_FLOAT, Model
 
-    model = Model(path)
+    model = Model(path, network_float or DEFAULT_NETWORK_FLOAT)
     if model.n_inputs() != dataset.n_features():
         raise Error(f'The number of the inputs of the model ({model.n_inputs()}) does not match the number '
                     f'of the features of the dataset ({dataset.n_features()})')
@@ -228,8 +232,10 @@ def list_samples(opts):
     # Checks that the names in the header cover the expected classes
     dataset.n_classes()
     model = None
+    if opts.model is None and opts.network_float is not None:
+        warn('Option --network-float is ignored without --model')
     if opts.model is not None:
-        model = load_model(opts.model, dataset)
+        model = load_model(opts.model, dataset, opts.network_float)
         computed = model.classify(dataset.samples[np.array(indices, dtype=int) - 1]) if indices else []
 
     header = ['Sample', *[f'x{i + 1}' for i in var_indices], *etc, 'Expected']
