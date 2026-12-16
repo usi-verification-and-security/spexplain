@@ -17,7 +17,10 @@ def implies(A, B, objective, const, n_inputs, layers):
     inputs within [0,1], the neuron variables (of the integer layers) nonnegative, and the others (the placeholders
     of formula.parse) free."""
     bounds = [(0, 1)] * n_inputs + [(0, None) if float(k).is_integer() else (None, None) for k in layers[n_inputs:]]
-    res = scipy.optimize.linprog(-objective, A_ub=A, b_ub=B, bounds=bounds, method='highs')
+    # Scaled by its largest coefficient, as the rows of the explanations (their coefficients may differ by many orders
+    # of magnitude, e.g. the exact values of the tiny weights)
+    scale = np.abs(objective).max(initial=0) or 1
+    res = scipy.optimize.linprog(-objective / scale, A_ub=A, b_ub=B, bounds=bounds, method='highs')
     if res.status == 2:
         raise Error('The explanation is empty')
     if res.status == 3:
@@ -25,4 +28,4 @@ def implies(A, B, objective, const, n_inputs, layers):
     if res.status != 0:
         raise Error(f'Linear programming failed: {res.message}')
     tolerance = IMPLICATION_TOLERANCE * max(1, np.abs(objective).sum())
-    return -res.fun + const <= tolerance
+    return -res.fun * scale + const <= tolerance
