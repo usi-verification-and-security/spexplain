@@ -389,6 +389,8 @@ The axes are labelled by the names of the features (see `--visualization-domains
 and with `--visualization-domains`, they show the values in the real units.
 With the option `--model <nn_model_fn>`, the plot also shows the decision regions of the classifier
 in the 2D feature space through the sample point,
+as evaluated by the executed network: in its floating-point type, given by the option `--network-float float32|float64`
+(default `float32`, as the default of the engine; the explanations are interpreted in `float64` regardless),
 labelled by the names of the classes from the header of the dataset (see `explain`),
 by the option `--class-labels <label>[,<label>]...` (which must give all the classes),
 or by default `Class <c>`.
@@ -465,7 +467,8 @@ by default, at most the first 20 of them, followed by a column `...` if there ar
 The second row of the header shows the domains of the variables;
 with `--domains <file>`, the values and the domains are rescaled to the real units,
 which is reported on the standard error since the values are not those of the dataset.
-With the option `--model <nn_model_fn>`, the samples also show the classes computed by the classifier,
+With the option `--model <nn_model_fn>`, the samples also show the classes computed by the classifier
+(in the floating-point type of the executed network, see `--network-float` of `fspace`),
 and the misclassified samples are marked by `!`:
 ```
 $ ./spexplain list samples 1-3 98 data/datasets/heart_attack/heart_attack_s100_scaled.csv --vars x1-x4 \
