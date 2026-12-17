@@ -3,6 +3,7 @@
 
 #include <verifiers/Verifier.h>
 
+#include <chrono>
 #include <memory>
 
 namespace xai::verifiers {
@@ -21,6 +22,8 @@ public:
     void addClassificationConstraint(NodeIndex node, Float threshold) override;
 
     void addConstraint(LayerIndex layer, std::vector<std::pair<NodeIndex, int>> lhs, Float rhs) override;
+
+    void setTimeLimit(std::chrono::milliseconds) override;
 
     void printSmtLib2Query(std::ostream &) const override;
 
