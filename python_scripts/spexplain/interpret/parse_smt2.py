@@ -4,6 +4,8 @@ of the functions interpret or parse_and_interpret is a numpy array of shape C x 
 of inequalities, and each row r = (r_1, ..., r_{N+1}) encodes an inequality: x_1 r_1 + ... + x_N r_N + r_{N+1} >= 0.
 """
 
+from fractions import Fraction
+
 import numpy as np
 import pyparsing as pp
 
@@ -37,6 +39,13 @@ def _interpret_linear_term(l,v):
     else:
         assert type(l) is list, '%s is not a list' % str(l)
         assert len(l) >= 2
+        # A rational constant as the nearest float (e.g. the decimals of the data written as rationals by the engine,
+        # whose numerators and denominators may exceed the exact integers of floats: not rounded twice)
+        q = _rational_constant(l)
+        if q is not None:
+            res = np.zeros(len(v) + 1)
+            res[-1] = float(q)
+            return res
         # Before the arguments, which e.g. of ite are not terms
         if l[0] == 'ite':
             raise NonLinearError('an if-then-else (ite) within a term, i.e. a case split (e.g. a ReLU)')
@@ -75,6 +84,19 @@ def _interpret_linear_term(l,v):
                 return term1 / term2[-1]
             else:
                 raise NonLinearError('a non-linear division, by a term in %s' % _term_vars(term2,v))
+
+# The exact value of a parsed constant term l of integers, negations and divisions (as the engine writes the rationals),
+# otherwise None
+def _rational_constant(l):
+    if type(l) is not list:
+        return Fraction(int(l)) if l.isdigit() else None
+    if l[0] == '-' and len(l) == 2:
+        q = _rational_constant(l[1])
+        return -q if q is not None else None
+    if l[0] == '/' and len(l) == 3:
+        n, d = _rational_constant(l[1]), _rational_constant(l[2])
+        return n / d if n is not None and d is not None and d != 0 else None
+    return None
 
 # The variables of an interpreted term r (see _interpret_linear_term), for the messages
 def _term_vars(r,v,limit=5):
