@@ -299,6 +299,7 @@ void Framework::Expand::operator()(Explanations & explanations, Network::Dataset
     };
 
     std::size_t nInvalid = 0;
+    std::size_t nMissing = 0;
 
     // Sorted, s.t. the outputs are in the order of the dataset
     Network::Dataset::SampleIndices const indices = makeSampleIndices(data);
@@ -318,11 +319,17 @@ void Framework::Expand::operator()(Explanations & explanations, Network::Dataset
         char const * failureString = nullptr;
         if (timeoutPerIsSet) { verifierPtr->setTimeLimit(timeoutPer); }
 
+        // A missing input explanation (-E: e.g. a timeout of the run that wrote it)
+        if (not getExplanationPtr(explanations, idx)) {
+            failureString = skippedString;
+            ++nMissing;
+        }
+
         Network::Output const * outputPtr = &data.getComputedOutput(idx);
 
         // The original network may classify the sample differently within the rounding error of the network
         std::optional<Network::Output> refinedOutput;
-        bool const withinRoundingError = withinOutputRoundingError(*outputPtr);
+        bool const withinRoundingError = not failureString and withinOutputRoundingError(*outputPtr);
         if (withinRoundingError) {
             if (roundingFallback == Config::NetworkRoundingFallback::skip) {
                 cwarn << "Warning: the output of sample #" << idx + 1
@@ -417,6 +424,10 @@ void Framework::Expand::operator()(Explanations & explanations, Network::Dataset
     if (printingExplanations) { cexp.flush(); }
     if (printingTimes) { ctimes.flush(); }
 
+    if (nMissing > 0) {
+        cwarn << "Warning: " << nMissing << " of the input explanations are missing (" << invalidExplanationString
+              << "), the samples skipped\n";
+    }
     if (nInvalid > 0) {
         cwarn << "Warning: " << nInvalid << " of the input explanations are not explanations "
               << "(the classification can change within them), written as " << invalidExplanationString << '\n';
