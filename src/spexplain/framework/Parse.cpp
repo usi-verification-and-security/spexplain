@@ -1,5 +1,6 @@
 #include "Parse.h"
 
+#include "expand/Expand.h"
 #include "explanation/IntervalExplanation.h"
 #include "explanation/VarBound.h"
 
@@ -34,6 +35,13 @@ Explanations Framework::Parse::parseIntervalExplanationsSmtLib2(std::istream & i
     std::string line;
     while (std::getline(is, line)) {
         std::istringstream iss{std::move(line)};
+        // A missing explanation (e.g. a timeout), the sample is skipped
+        if (std::string str; iss >> str and str == Expand::invalidExplanationString and not(iss >> str)) {
+            explanations.push_back(nullptr);
+            continue;
+        }
+        iss.clear();
+        iss.seekg(0);
         if (auto explanationPtr = parseIntervalExplanationSmtLib2(iss)) {
             explanations.push_back(std::move(explanationPtr));
             continue;
