@@ -4,7 +4,9 @@
 #include "InputQuery.h"
 
 #include <cassert>
+#include <chrono>
 #include <numeric>
+#include <optional>
 
 namespace xai::verifiers {
 
@@ -76,10 +78,15 @@ public:
     void push();
     void pop();
 
+    void setTimeLimit(std::chrono::milliseconds);
+
     Answer check();
 
 private:
     std::unique_ptr<QueryIncrementalWrapper> queryWrapper;
+
+    // Of the checks since setTimeLimit (as the time limit of OpenSMT); the preprocessing of a query is not limited
+    std::optional<std::chrono::steady_clock::time_point> deadline;
 };
 
 MarabouVerifier::MarabouVerifier() : pimpl{std::make_unique<MarabouImpl>()} {}
@@ -115,6 +122,10 @@ void MarabouVerifier::pushImpl() {
 
 void MarabouVerifier::popImpl() {
     pimpl->pop();
+}
+
+void MarabouVerifier::setTimeLimit(std::chrono::milliseconds limit) {
+    pimpl->setTimeLimit(limit);
 }
 
 Verifier::Answer MarabouVerifier::checkImpl() {
@@ -371,7 +382,19 @@ Verifier::Answer toAnswer(Engine::ExitCode exitCode) {
 }
 }
 
+void MarabouVerifier::MarabouImpl::setTimeLimit(std::chrono::milliseconds limit) {
+    deadline = std::chrono::steady_clock::now() + limit;
+}
+
 Verifier::Answer MarabouVerifier::MarabouImpl::check() {
+    // In seconds, 0 means no limit
+    double timeout = 0;
+    if (deadline) {
+        std::chrono::duration<double> const remaining = *deadline - std::chrono::steady_clock::now();
+        if (remaining.count() <= 0) { return Verifier::Answer::UNKNOWN; }
+        timeout = remaining.count();
+    }
+
     auto queryPtr = queryWrapper->buildQuery();
     auto & query = *queryPtr;
     Engine engine;
@@ -379,7 +402,7 @@ Verifier::Answer MarabouVerifier::MarabouImpl::check() {
     if (not continueWithSolving) {
         return toAnswer(engine.getExitCode());
     }
-    bool feasible = engine.solve();
+    bool feasible = engine.solve(timeout);
     auto exitCode = engine.getExitCode();
     assert(feasible == (exitCode == Engine::ExitCode::SAT));
     return toAnswer(exitCode);
