@@ -104,6 +104,8 @@
 ##   STATS_DIR         collect-stats, plot-performance, relaxed-features: directory of the stats files (default: ./stats/cav27)
 ##   STATS_FILTER      collect-stats: regex over the job identifiers of the jobs to collect
 ##                     (default in modes.sh: naive/guide-all/fix-all/hybrid, itp_* experiments)
+##   CHECK_TERMS=1     collect-stats: also count the terms of the explanations and check them against the stats of
+##                     the engine (slow on large explanation files; see collect_stats.sh)
 ##   PYTHON            plot-performance: Python with matplotlib and pandas
 ##                     (default: venv/bin/python of the repository, see requirements.txt)
 ##   DRY_RUN=1         same as -n

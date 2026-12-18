@@ -13,6 +13,7 @@ function usage {
     printf "\t--average-variant [<regex>]\t\tAverage columns for all rows of each variant [matching the regex] (can be repeated)\n"
     printf "ENV. VARIABLES:\n"
     printf "\tALLOW_PARTIAL=1\t\tAccept experiments that processed only the first samples of the dataset\n"
+    printf "\tCHECK_TERMS=1\t\tAlso count the terms of the explanations (slow on large files) and check them against the stats\n"
 
     [[ -n $1 ]] && exit $1
 }
@@ -348,16 +349,21 @@ for vidx in ${!VARIANTS[@]}; do
 
                 perc_dimension=$(bc -l <<<"100 - $perc_fixed_features")
 
-                nterms=$(compute_term_size "$phi_file" $completed)
                 [[ -z $nterms_stats ]] && {
                     ##! fragile
                     nterms_stats=$(bc -l <<<"($features * $perc_features)/100")
                     nterms_stats=$(printf $FORMAT_nterms $nterms_stats)
                 }
-                (( $(bc -l <<<"diff = $nterms - $nterms_stats; thres = 0.2; diff >= -thres && diff <= thres") )) || {
-                    printf "%s: encountered inconsistency: stats.termSize !~ termSize(phi): %s != %s\n" $experiment_stem "$nterms_stats" "$nterms" >&2
-                    cleanup 3
-                }
+                ## Counting the terms of the explanations takes most of the time on large files
+                if [[ $CHECK_TERMS == 1 ]]; then
+                    nterms=$(compute_term_size "$phi_file" $completed)
+                    (( $(bc -l <<<"diff = $nterms - $nterms_stats; thres = 0.2; diff >= -thres && diff <= thres") )) || {
+                        printf "%s: encountered inconsistency: stats.termSize !~ termSize(phi): %s != %s\n" $experiment_stem "$nterms_stats" "$nterms" >&2
+                        cleanup 3
+                    }
+                else
+                    nterms=$nterms_stats
+                fi
 
                 size_mb=$(compute_mb_size "$phi_file" $completed)
 
