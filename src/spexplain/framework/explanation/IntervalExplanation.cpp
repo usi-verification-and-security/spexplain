@@ -119,7 +119,7 @@ IntervalExplanation::toConjunctExplanation(std::vector<VarIdx> const & varOrder)
     return MAKE_UNIQUE(std::move(cexplanation));
 }
 
-std::size_t IntervalExplanation::computeFixedCount() const {
+std::optional<std::size_t> IntervalExplanation::computeFixedCount() const {
     return std::ranges::count_if(*this, [](auto const & expPtr) {
         if (not expPtr) { return false; }
         auto & varBnd = *castToVarBound(expPtr.get());
@@ -127,11 +127,11 @@ std::size_t IntervalExplanation::computeFixedCount() const {
     });
 }
 
-Float IntervalExplanation::getRelativeVolume() const {
+std::optional<Float> IntervalExplanation::getRelativeVolume() const {
     return computeRelativeVolumeTp<false>();
 }
 
-Float IntervalExplanation::getRelativeVolumeSkipFixed() const {
+std::optional<Float> IntervalExplanation::getRelativeVolumeSkipFixed() const {
     return computeRelativeVolumeTp<true>();
 }
 

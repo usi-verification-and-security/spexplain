@@ -5,21 +5,22 @@
 
 #include <spexplain/common/Core.h>
 
+#include <optional>
+
 namespace spexplain {
 class Explanation : public PartialExplanation {
 public:
     using PartialExplanation::PartialExplanation;
 
-    virtual bool supportsVolume() const { return false; }
-
     virtual void clear() {}
 
     void swap(Explanation &);
 
-    std::size_t getFixedCount() const { return computeFixedCount(); }
+    std::optional<std::size_t> getFixedCount() const { return computeFixedCount(); }
 
-    virtual Float getRelativeVolume() const { return -1; }
-    virtual Float getRelativeVolumeSkipFixed() const { return -1; }
+    // Unknown unless directly computable (the intervals)
+    virtual std::optional<Float> getRelativeVolume() const { return std::nullopt; }
+    virtual std::optional<Float> getRelativeVolumeSkipFixed() const { return std::nullopt; }
 
     // Whether it is known to be an explanation, i.e. that the classification cannot change within it
     // (not e.g. if it is parsed from a file)
@@ -27,8 +28,8 @@ public:
     void setVerified(bool v = true) { verified = v; }
 
 protected:
-    //! optimistic
-    virtual std::size_t computeFixedCount() const { return 0; }
+    // Unknown unless directly detectable: in general, the terms may also fix features in combination
+    virtual std::optional<std::size_t> computeFixedCount() const { return std::nullopt; }
 
     bool verified{false};
 };

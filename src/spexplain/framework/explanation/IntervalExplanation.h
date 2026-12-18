@@ -26,8 +26,6 @@ public:
 
     explicit IntervalExplanation(Framework const &);
 
-    bool supportsVolume() const override { return true; }
-
     std::size_t size() const {
         assert(ConjunctExplanation::size() == frameworkPtr->varSize());
         return ConjunctExplanation::size();
@@ -49,8 +47,8 @@ public:
 
     std::unique_ptr<ConjunctExplanation> toConjunctExplanation(std::vector<VarIdx> const & varOrder) &&;
 
-    Float getRelativeVolume() const override;
-    Float getRelativeVolumeSkipFixed() const override;
+    std::optional<Float> getRelativeVolume() const override;
+    std::optional<Float> getRelativeVolumeSkipFixed() const override;
 
     void print(std::ostream & os) const override;
     void printBounds(std::ostream & os) const { printBounds(os, defaultBoundsPrintConfig); }
@@ -60,7 +58,7 @@ public:
     void printIntervals(std::ostream &, PrintConfig const &) const;
 
 protected:
-    std::size_t computeFixedCount() const override;
+    std::optional<std::size_t> computeFixedCount() const override;
 
     PrintFormat const & getPrintFormat() const;
 

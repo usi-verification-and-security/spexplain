@@ -326,14 +326,12 @@ void Framework::Expand::operator()(Explanations & explanations, Network::Dataset
         }
 
         if (not failureString) {
-            // The scope constraints do not count towards the features of the explanation
-            std::size_t const nFeatures = getExplanation(explanations, idx).varSize();
             postprocessExplanation(explanations, idx);
 
             auto & explanation = getExplanation(explanations, idx);
             cinfo << "done";
             //+ get rid of the conditionals
-            if (printingStats) { printStatsOf(explanation, nFeatures, data, idx); }
+            if (printingStats) { printStatsOf(explanation, data, idx); }
             if (printingExplanations) {
                 explanation.print(cexp);
                 cexp << std::endl;
@@ -661,11 +659,11 @@ void Framework::Expand::printProgress(std::ostream & os, Network::Dataset const 
     os << caption << " [" << idx + 1 << '/' << dataSize << ']';
 }
 
-void Framework::Expand::printStatsOf(Explanation const & explanation, std::size_t nFeatures,
-                                     Network::Dataset const & data, Sample::Idx idx) const {
+void Framework::Expand::printStatsOf(Explanation const & explanation, Network::Dataset const & data,
+                                     Sample::Idx idx) const {
 
     printStatsHeadOf(data, idx);
-    printStatsBodyOf(explanation, nFeatures);
+    printStatsBodyOf(explanation);
 }
 
 void Framework::Expand::printStatsHeadOf(Network::Dataset const & data, Sample::Idx idx) const {
@@ -685,7 +683,7 @@ void Framework::Expand::printStatsHeadOf(Network::Dataset const & data, Sample::
     cstats << "#checks: " << verifierPtr->getChecksCount() << '\n';
 }
 
-void Framework::Expand::printStatsBodyOf(Explanation const & explanation, std::size_t nFeatures) const {
+void Framework::Expand::printStatsBodyOf(Explanation const & explanation) const {
     auto & print = framework.getPrint();
     assert(not print.ignoringStats());
     auto & cstats = print.stats();
@@ -695,33 +693,39 @@ void Framework::Expand::printStatsBodyOf(Explanation const & explanation, std::s
     std::size_t const expVarSize = explanation.varSize();
     assert(expVarSize <= varSize);
 
-    std::size_t const fixedCount = explanation.getFixedCount();
-    assert(fixedCount <= expVarSize);
-
     std::size_t const termSize = explanation.termSize();
     assert(termSize > 0);
 
-    assert(nFeatures <= expVarSize);
-    cstats << "#features: " << nFeatures << '/' << varSize << std::endl;
+    // Incl. the scope constraints and the box, as a regular part of the explanation
+    cstats << "#features: " << expVarSize << '/' << varSize << std::endl;
+    cstats << "#terms: " << termSize << std::endl;
 
-    assert(not explanation.supportsVolume() or explanation.getRelativeVolumeSkipFixed() > 0);
-    assert(explanation.getRelativeVolumeSkipFixed() <= 1);
-    assert((explanation.getRelativeVolumeSkipFixed() < 1) == (fixedCount < expVarSize));
+    auto const optFixedCount = explanation.getFixedCount();
+    auto const optRelVolume = explanation.getRelativeVolumeSkipFixed();
+    if (not optFixedCount) {
+        // The volume skipping the fixed features depends on them
+        assert(not optRelVolume);
+        return;
+    }
+    std::size_t const fixedCount = *optFixedCount;
+    assert(fixedCount <= expVarSize);
+
+    cstats << "#fixed features: " << fixedCount << '/' << varSize << '\n';
+
+    assert(not optRelVolume or *optRelVolume > 0);
+    assert(not optRelVolume or *optRelVolume <= 1);
+    assert(not optRelVolume or (*optRelVolume < 1) == (fixedCount < expVarSize));
 
     bool const isAbductive = (fixedCount == expVarSize);
     if (isAbductive) {
         assert(termSize == expVarSize);
-        assert(explanation.supportsVolume());
-        assert(explanation.getRelativeVolumeSkipFixed() == 1);
-        return;
+        assert(optRelVolume);
+        assert(*optRelVolume == 1);
     }
 
-    cstats << "#fixed features: " << fixedCount << '/' << varSize << '\n';
-    cstats << "#terms: " << termSize << std::endl;
+    if (not optRelVolume) { return; }
 
-    if (not explanation.supportsVolume()) { return; }
-
-    Float const relVolume = explanation.getRelativeVolumeSkipFixed();
+    Float const relVolume = *optRelVolume;
 
     cstats << "relVolume*: " << std::setprecision(1) << (relVolume * 100) << "%" << std::setprecision(defaultPrecision)
            << std::endl;
