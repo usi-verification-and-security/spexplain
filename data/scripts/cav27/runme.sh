@@ -1122,6 +1122,8 @@ function action_relaxed_features {
         exit 0
     }
 
+    mkdir -p "$output_dir" || exit 1
+
     ## The tables are written also if some explanation files failed, without them
     local failed=0
     cut -f6-10 "$tasks" | parallel --jobs $SLOTS --colsep '\t' --halt never relaxed_one {1} {2} {3} {4} {5} || failed=1
