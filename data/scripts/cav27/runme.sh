@@ -87,6 +87,8 @@
 ##   -n        dry run - only print the jobs and the worst-case estimate; with --resume(-failed), the state of the
 ##             previous run of run: its finished, failed and remaining jobs
 ##   -l        only list the jobs with their worst-case seconds, longest first (for runme_distributed.sh)
+##   --tables-only
+##             relaxed-features: only write the tables from the results already analyzed, without the others
 ##   -h        display this help and exit
 ##
 ## Env. variables (all optional):
@@ -164,6 +166,9 @@ for arg; do
     -l)
         LIST_JOBS=1
         ;;
+    --tables-only)
+        TABLES_ONLY=1
+        ;;
     -h|--help)
         usage 0
         ;;
@@ -198,6 +203,9 @@ done
     printf "Unrecognized mode: %s (expected one of: %s)\n\n" "$MODE" "${MODES[*]}" >&2
     usage 1 >&2
 }
+
+[[ $TABLES_ONLY == 1 && $ACTION != relaxed-features ]] &&
+    printf "WARNING: --tables-only has no effect on %s\n" "$ACTION" >&2
 
 export CPU_PERCENTAGE=${CPU_PERCENTAGE:-80}
 
@@ -1126,7 +1134,12 @@ function action_relaxed_features {
 
     ## The tables are written also if some explanation files failed, without them
     local failed=0
-    cut -f6-10 "$tasks" | parallel --jobs $SLOTS --colsep '\t' --halt never relaxed_one {1} {2} {3} {4} {5} || failed=1
+    if [[ $TABLES_ONLY == 1 ]]; then
+        (( $n_todo )) && printf "Tables only: left out the explanation files not analyzed: %d\n\n" $n_todo
+    else
+        cut -f6-10 "$tasks" | parallel --jobs $SLOTS --colsep '\t' --halt never relaxed_one {1} {2} {3} {4} {5} ||
+            failed=1
+    fi
 
     ## One CSV per benchmark and width: the means over the convex explanations, and the counts of the explanations
     ## without the timeouts (the non-convex ones are only counted, see relaxed_features.py)
@@ -1138,8 +1151,9 @@ function action_relaxed_features {
         {
             printf "Model Size,Tool,Configuration,Convex,Non-convex,Relaxed [%%],Linf diameter [%%],Inner [%%],Outer [%%]\n"
             awk -F'\t' -v name=$name -v width=$width '$1 == name && $2 == width' "$tasks" |
-            while IFS=$'\t' read -r _ _ depth tool config _ _ _ cache _; do
-                [[ -s $cache ]] || continue
+            while IFS=$'\t' read -r _ _ depth tool config phi _ _ cache _; do
+                ## Only the up-to-date results (not those left from older explanations or an older script)
+                relaxed_cached "$phi" "$cache" || continue
                 awk -v prefix="$depth,$tool,$config" '
                     $6 == "nonconvex" || $6 == "undefined" { nonconvex++; next }
                     $6 != "convex" { next }
