@@ -51,6 +51,7 @@ function assert(condition, string) {
    split($NF, nums, "/")
    sum_fixed += nums[1]
    div_sum_fixed += nums[2]
+   cnt_fixed++
 }
 
 /#terms:/ {
@@ -101,10 +102,6 @@ END {
       if (timeouts_cnt == "") timeouts_cnt = 0
       if (invalid_cnt == "") invalid_cnt = 0
       completed_cnt = total_cnt - timeouts_cnt - invalid_cnt
-
-      if (cnt_volume > 0) {
-         assert(completed_cnt == 0 || completed_cnt == cnt_volume, "completed_cnt == cnt_volume: " completed_cnt " == " cnt_volume)
-      }
    }
    if (variables_cnt > 0) {
       print("Features: " variables_cnt)
@@ -119,13 +116,15 @@ END {
    }
    if (div_sum_size > 0) {
       printf("avg #any features: %.1f%%\n", (sum_size/div_sum_size)*100)
-      if (div_sum_fixed > 0) printf("avg #fixed features: %.1f%%\n", (sum_fixed/div_sum_fixed)*100)
-      else printf("avg #fixed features: %.1f%%\n", (sum_size/div_sum_size)*100)
+      ## Unknown in the explanations that are not intervals (and not printed by older engines for the abductive ones)
+      if (cnt_fixed > 0 && cnt_fixed == completed_cnt) printf("avg #fixed features: %.1f%%\n", (sum_fixed/div_sum_fixed)*100)
    }
-   if (cnt_termsize > 0) {
+   ## Older engines do not print '#terms' of abductive explanations: no average from the others only
+   if (cnt_termsize > 0 && cnt_termsize == completed_cnt) {
       printf("avg #terms: %.1f\n", (sum_termsize/cnt_termsize))
    }
-   if (cnt_volume > 0) {
+   ## Unknown in the explanations that are not intervals (and not printed by older engines for the abductive ones)
+   if (cnt_volume > 0 && cnt_volume == completed_cnt) {
       printf("avg relVolume*: %.2f%%\n", sum_volume/cnt_volume)
    }
    if (cnt_checks > 0) {

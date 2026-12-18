@@ -347,22 +347,24 @@ for vidx in ${!VARIANTS[@]}; do
                 perc_fixed_features=$(sed -n 's/^.*#fixed features: \([^%]*\)%.*$/\1/p' <<<"$stats")
                 nterms_stats=$(sed -n 's/^.*#terms: \(.*\)$/\1/p' <<<"$stats")
 
-                perc_dimension=$(bc -l <<<"100 - $perc_fixed_features")
+                if [[ -z $perc_fixed_features ]]; then
+                    perc_fixed_features=X
+                    perc_dimension=X
+                else
+                    perc_dimension=$(bc -l <<<"100 - $perc_fixed_features")
+                fi
 
-                [[ -z $nterms_stats ]] && {
-                    ##! fragile
-                    nterms_stats=$(bc -l <<<"($features * $perc_features)/100")
-                    nterms_stats=$(printf $FORMAT_nterms $nterms_stats)
-                }
                 ## Counting the terms of the explanations takes most of the time on large files
                 if [[ $CHECK_TERMS == 1 ]]; then
                     nterms=$(compute_term_size "$phi_file" $completed)
+                    ## Missing in the stats of older engines (abductive explanations)
+                    [[ -z $nterms_stats ]] && nterms_stats=$nterms
                     (( $(bc -l <<<"diff = $nterms - $nterms_stats; thres = 0.2; diff >= -thres && diff <= thres") )) || {
                         printf "%s: encountered inconsistency: stats.termSize !~ termSize(phi): %s != %s\n" $experiment_stem "$nterms_stats" "$nterms" >&2
                         cleanup 3
                     }
                 else
-                    nterms=$nterms_stats
+                    nterms=${nterms_stats:-X}
                 fi
 
                 size_mb=$(compute_mb_size "$phi_file" $completed)

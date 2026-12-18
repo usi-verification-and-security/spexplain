@@ -269,7 +269,8 @@ def read_stats(stats_file, task, cnn=False):
     percent_columns = ['%Features', '%Fixed', '%Dimension', '%Completed']
     for col in percent_columns:
         if col in df.columns:
-            df[col] = df[col].str.replace('%', '', regex=False).astype(float)
+            # A column of only 'X' (NaN, e.g. %Fixed of the non-interval explanations) has no strings
+            df[col] = pd.to_numeric(df[col].astype(str).str.replace('%', '', regex=False), errors='coerce')
 
     # Convert other numeric columns to appropriate types (include new 'Size [MB]')
     numeric_columns = ['#Terms', '#Checks', 'Size [MB]', 'Time [s]', 'PAR-2']
