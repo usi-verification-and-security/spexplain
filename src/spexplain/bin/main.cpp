@@ -261,7 +261,8 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
         {"time-limit-per", required_argument, nullptr, 't'},
         {0, 0, 0, 0}};
 
-    std::string optString = ":hV:E:e:s:vqRSIBrn:i:t:";
+    // getopt_long reports the errors itself (with the names of the options)
+    std::string optString = "hV:E:e:s:vqRSIBrn:i:t:";
 
     config.init(network);
 
@@ -484,13 +485,10 @@ std::optional<int> getOpts(int argc, char * argv[], spexplain::Framework::Config
                 config.setTimeLimitPerExplanation(limit);
                 break;
             }
-            case ':':
-                std::cerr << "Option: '-" << char(optopt) << "' requires an argument\n\n";
-                printUsage(argv, std::cerr);
-                return 1;
             default:
+                // An unrecognized or ambiguous option, or a missing argument
                 assert(c == '?');
-                std::cerr << "Unrecognized option: '-" << char(optopt) << "'\n\n";
+                std::cerr << '\n';
                 printUsage(argv, std::cerr);
                 return 1;
         }
