@@ -45,15 +45,18 @@ activations="${activations%.*}.txt"
 dataset_dir=$(basename "$(dirname "$OUTPUT_DIR")")
 dataset_activations="$(dirname "$activations")/$dataset_dir/$(basename "$activations")"
 [[ -r $dataset_activations ]] && activations="$dataset_activations"
-[[ -r $activations ]] && {
-    for options_var in VAR_OPTIONS OPTIONS; do
-        declare -n lOPTIONS=$options_var
-        for opt in --input-{fix,guide}-sample-neuron-activations; do
-            [[ $lOPTIONS =~ ${opt}=\"\" ]] || continue
-            lOPTIONS="${lOPTIONS//${opt}=\"\"/${opt}=\"$activations\"}"
-        done
+for options_var in VAR_OPTIONS OPTIONS; do
+    declare -n lOPTIONS=$options_var
+    for opt in --input-{fix,guide}-sample-neuron-activations; do
+        [[ $lOPTIONS =~ ${opt}=\"\" ]] || continue
+        ## Otherwise the engine would get an empty file name
+        [[ -r $activations ]] || {
+            printf "Neuron activations not found: %s\n" "$activations" >&2
+            exit 1
+        }
+        lOPTIONS="${lOPTIONS//${opt}=\"\"/${opt}=\"$activations\"}"
     done
-}
+done
 
 declare -a options
 options=(

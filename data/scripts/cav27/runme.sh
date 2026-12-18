@@ -470,11 +470,12 @@ function print_estimate {
 
 ## The neuron activations are indexed by the samples of the dataset, so the smaller datasets
 ## need their own (see run1.sh); without them, run1.sh would use those of the original dataset.
+## Without any activations of a model, only the variants that take them (e.g. hybrid) need them.
 ## Of the CNN models, it only warns about the missing ones
 function check_activations {
-    local missing=()
-    local model dataset name activations
-    while IFS=$'\t' read -r model dataset; do
+    local missing=() missing_models=()
+    local model dataset variant name activations variant_options
+    while IFS=$'\t' read -r model dataset variant; do
         [[ $model == *.onnx ]] && {
             name=$(basename "$(dirname "$(dirname "$model")")")
             activations="$DATA_DIR/neuron_activations/$name/$CNN_MODEL_SET"
@@ -486,18 +487,29 @@ function check_activations {
 
         name=$(basename "$(dirname "$model")")
         activations="$DATA_DIR/neuron_activations/$name/$(basename "$model" .nnet).txt"
-        [[ -r $activations ]] || continue
+        [[ -r $activations ]] || {
+            maybe_find_options_for_variant "$variant" variant_options
+            ## The variant takes them by an empty placeholder that run1.sh fills
+            [[ $variant_options =~ -sample-neuron-activations=\"\" ]] && missing_models+=("$activations")
+            continue
+        }
         [[ $(dataset_dir $name "$dataset") == s100_scaled ]] && continue
 
         activations="$(dirname "$activations")/$(dataset_dir $name "$dataset")/$(basename "$activations")"
         [[ -r $activations ]] || missing+=("$activations")
-    done < <(cut -f4,5 "$JOBS_TMP" | sort -u)
+    done < <(cut -f4,5,6 "$JOBS_TMP" | sort -u)
 
-    (( ${#missing[@]} )) || return 0
+    (( ${#missing[@]} + ${#missing_models[@]} )) || return 0
 
-    printf "Missing neuron activations of the dataset:\n" >&2
-    printf "  %s\n" "${missing[@]}" >&2
-    printf "They are made by %s\n" "$CAV_DIR/make_mode_datasets.py" >&2
+    (( ${#missing_models[@]} )) && {
+        printf "Missing neuron activations of the models (taken by the variants, e.g. hybrid):\n" >&2
+        printf "  %s\n" "${missing_models[@]}" | sort -u >&2
+    }
+    (( ${#missing[@]} )) && {
+        printf "Missing neuron activations of the dataset:\n" >&2
+        printf "  %s\n" "${missing[@]}" >&2
+        printf "They are made by %s\n" "$CAV_DIR/make_mode_datasets.py" >&2
+    }
     return 1
 }
 
