@@ -82,8 +82,10 @@
 ##
 ## Options:
 ##   --resume  run: skip the jobs of the previous run of the same mode (in its joblog: finished, or failed)
-##   -n        dry run - only print the jobs and the worst-case estimate; with --resume, the state of the previous
-##             run of run: its finished, failed and remaining jobs
+##   --resume-failed
+##             run: as --resume, but also rerun the failed jobs (from scratch, in the same joblog)
+##   -n        dry run - only print the jobs and the worst-case estimate; with --resume(-failed), the state of the
+##             previous run of run: its finished, failed and remaining jobs
 ##   -l        only list the jobs with their worst-case seconds, longest first (for runme_distributed.sh)
 ##   -h        display this help and exit
 ##
@@ -152,6 +154,9 @@ for arg; do
     case $arg in
     --resume)
         RESUME=1
+        ;;
+    --resume-failed)
+        RESUME=2
         ;;
     -n)
         DRY_RUN=1
@@ -631,7 +636,7 @@ function print_resume_state {
     local n_remaining=$(grep -c '^remaining' <<<"$states")
     printf "Finished:  %d\n" $n_finished
     printf "Failed:    %d" $n_failed
-    (( $n_failed )) && printf " (--resume does not rerun them: GNU parallel skips every job of the joblog)"
+    (( $n_failed )) && printf " (--resume does not rerun them, --resume-failed does)"
     printf "\nRemaining: %d" $n_remaining
     (( $n_remaining )) && printf " (not started or killed; --resume runs them, from scratch)"
     printf "\n"
@@ -671,7 +676,7 @@ function run_jobs {
             printf "Cannot resume: the jobs differ from those of the previous run in %s\n" "$log_dir/jobs.txt" >&2
             exit 1
         }
-        parallel_opts+=(--resume)
+        (( $RESUME == 2 )) && parallel_opts+=(--resume-failed) || parallel_opts+=(--resume)
     elif [[ -e $joblog ]]; then
         mv "$joblog" "$log_dir/joblog.$(date +%Y%m%d_%H%M%S).txt"
     fi

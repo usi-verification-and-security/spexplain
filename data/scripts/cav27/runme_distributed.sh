@@ -5,7 +5,7 @@
 ## (more only with a model whose worst case alone is over it), and each batch gets the time limit of its
 ## worst case (every explanation times out), at most NODE_TIME_LIMIT.
 ##
-## USAGE: WRAPPER=<script> ./runme_distributed.sh <action> <mode> [--resume] [-n] [-h]
+## USAGE: WRAPPER=<script> ./runme_distributed.sh <action> <mode> [--resume | --resume-failed] [-n] [-h]
 ##
 ## Actions: run, run-verix-plus (see runme.sh)
 ##
@@ -21,8 +21,11 @@
 ## Options:
 ##   --resume  resubmit only the batches of the index with remaining jobs, each with --resume
 ##             (with NPROC and CPU_PERCENTAGE of the index)
+##   --resume-failed
+##             as --resume, but the batches with failed or remaining jobs, each with --resume-failed
+##             (the failed jobs are rerun from scratch)
 ##   -n        dry run - only print the batches and their time limits;
-##             with --resume, the finished, failed and remaining jobs of each batch
+##             with --resume(-failed), the finished, failed and remaining jobs of each batch
 ##   -h        display this help and exit
 ##
 ## Env. variables:
@@ -58,6 +61,9 @@ for arg; do
     case $arg in
     --resume)
         RESUME=1
+        ;;
+    --resume-failed)
+        RESUME=2
         ;;
     -n)
         DRY_RUN=1
@@ -221,7 +227,8 @@ function batch_state {
 ## <filter> <time> -> submits the batch through WRAPPER (by runme.sh)
 function submit_batch {
     local resume_opt=()
-    (( $RESUME )) && resume_opt=(--resume)
+    (( $RESUME == 1 )) && resume_opt=(--resume)
+    (( $RESUME == 2 )) && resume_opt=(--resume-failed)
     TIME=$2 FILTER="$1" "$RUNME" "$ACTION" "$MODE" "${resume_opt[@]}" </dev/null
 }
 
@@ -239,7 +246,7 @@ if (( $RESUME )); then
     export CPU_PERCENTAGE=$(sed -n '1s/.* CPU_PERCENTAGE=\([0-9]*\) .*/\1/p' "$INDEX")
     export CPUS=$NPROC
 
-    ## Only the batches with remaining jobs
+    ## Only the batches with remaining jobs (with --resume-failed, also those with failed ones)
     to_submit=()
     n_failed_total=0
     n_remaining_total=0
@@ -254,12 +261,12 @@ if (( $RESUME )); then
         printf "Batch %d: %d failed, %d remaining\n" $batch $n_failed $n_remaining
         [[ $DRY_RUN == 1 ]] && (( $n_failed + $n_remaining )) &&
             sed -n '/^Failed jobs:/,$p' <<<"$state" | sed '/./s/^/  /'
-        (( $n_remaining )) && to_submit+=("$batch")
+        (( $n_remaining || ($RESUME == 2 && $n_failed) )) && to_submit+=("$batch")
     done < <(read_batches "$INDEX")
 
     printf "\nTotal: %d failed, %d remaining; batches to resubmit: %s\n" \
         $n_failed_total $n_remaining_total "${to_submit[*]:-none}"
-    (( $n_failed_total )) && printf "The failed jobs are not rerun by --resume: rerun them in runme.sh by FILTER of their ids, e.g. '^(<id>|<id>)$'\n" >&2
+    (( $n_failed_total && $RESUME == 1 )) && printf "The failed jobs are not rerun by --resume, but by --resume-failed\n" >&2
     [[ $DRY_RUN == 1 ]] && exit 0
     (( ${#to_submit[@]} )) || exit 0
 else
