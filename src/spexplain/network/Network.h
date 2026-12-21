@@ -27,18 +27,6 @@ public:
     static_assert(std::numeric_limits<Float>::max_exponent <= std::numeric_limits<spexplain::Float>::max_exponent);
     static_assert(std::numeric_limits<Float>::min_exponent >= std::numeric_limits<spexplain::Float>::min_exponent);
 
-    using Floats = std::vector<Float>;
-
-    // The values of the data (the samples, the input domain), as read; in computations they are either exact
-    // rationals, or converted to Float as the inputs of the executed network
-    struct Values : std::vector<spexplain::Float> {
-        using Idx = size_type;
-
-        using vector::vector;
-
-        void print(std::ostream &) const;
-    };
-
     struct Classification {
         using Label = std::size_t;
 
@@ -47,16 +35,23 @@ public:
 
     using Classifications = std::vector<Classification>;
 
-    using Sample = Values;
+    // The values of the data (the samples, the input domain) are Vector<spexplain::Float>, as read; in computations
+    // they are either exact rationals, or converted to Float as the inputs of the executed network
+    struct Sample : Vector<spexplain::Float> {
+        using Base = Vector<spexplain::Float>;
+        using Idx = size_type;
+
+        using Base::Base;
+
+        void print(std::ostream &) const;
+    };
 
     struct Output {
-        using Values = Floats;
-
         Classification classification;
-        Values values{};
+        Vector<Float> values{};
 
-        std::vector<Values> hiddenNeuronInputValues{};
-        std::vector<Values> hiddenNeuronOutputValues{};
+        std::vector<Vector<Float>> hiddenNeuronInputValues{};
+        std::vector<Vector<Float>> hiddenNeuronOutputValues{};
     };
 
     class Dataset;
@@ -72,7 +67,7 @@ public:
 
     std::size_t getLayerSize(std::size_t layerNum) const;
 
-    Floats const & getWeights(std::size_t layerNum, std::size_t nodeIndex) const;
+    Vector<Float> const & getWeights(std::size_t layerNum, std::size_t nodeIndex) const;
 
     Float getBias(std::size_t layerNum, std::size_t nodeIndex) const;
 
@@ -105,8 +100,8 @@ public:
         std::vector<Rational> lowers{};
         std::vector<Rational> uppers{};
     };
-    std::vector<NeuronInputBounds> computeHiddenNeuronInputBounds(Values const & inputLowers,
-                                                                  Values const & inputUppers) const;
+    std::vector<NeuronInputBounds> computeHiddenNeuronInputBounds(Vector<spexplain::Float> const & inputLowers,
+                                                                  Vector<spexplain::Float> const & inputUppers) const;
     // The same over the input domain, cached per rounding places
     std::vector<NeuronInputBounds> const & getHiddenNeuronInputBoundsInDomain() const;
 
@@ -118,18 +113,19 @@ public:
     Output evaluate(Sample const & sample) const { return evaluate(sample, {}); }
 
 protected:
-    std::vector<Output::Values> computeOutputValues(Sample const &, EvalConfig const &) const;
+    std::vector<Vector<Float>> computeOutputValues(Sample const &, EvalConfig const &) const;
 
-    Classification computeClassification(Output::Values const &) const;
-    Classification computeBinaryClassification(Output::Values const &) const;
-    Classification computeNonBinaryClassification(Output::Values const &) const;
+    Classification computeClassification(Vector<Float> const &) const;
+    Classification computeBinaryClassification(Vector<Float> const &) const;
+    Classification computeNonBinaryClassification(Vector<Float> const &) const;
 
 private:
-    using Weights = std::vector<std::vector<Floats>>;
-    using Biases = std::vector<Floats>;
+    using Weights = std::vector<std::vector<Vector<Float>>>;
+    using Biases = std::vector<Vector<Float>>;
 
     Network(std::size_t numInputs_, std::size_t numOutputs_, std::size_t numLayers_, std::size_t maxLayerSize_,
-            Values inputMinimums_, Values inputMaximums_, Weights weights_, Biases biases_)
+            Vector<spexplain::Float> inputMinimums_, Vector<spexplain::Float> inputMaximums_, Weights weights_,
+            Biases biases_)
         : numInputs{numInputs_},
           numOutputs{numOutputs_},
           numLayers{numLayers_},
@@ -143,8 +139,8 @@ private:
     std::size_t numOutputs;
     std::size_t numLayers;
     std::size_t maxLayerSize;
-    Values inputMinimums;
-    Values inputMaximums;
+    Vector<spexplain::Float> inputMinimums;
+    Vector<spexplain::Float> inputMaximums;
     Weights weights;
     Biases biases;
 
@@ -164,12 +160,12 @@ private:
     mutable std::map<std::optional<std::size_t>, std::vector<NeuronInputBounds>> domainNeuronInputBoundsCache{};
 };
 
-Network::Float getOutputValue(Network::Output::Values const &, std::size_t nodeIndex);
+Network::Float getOutputValue(Vector<Network::Float> const &, std::size_t nodeIndex);
 inline Network::Float getOutputValue(Network::Output const & output, std::size_t nodeIndex) {
     return getOutputValue(output.values, nodeIndex);
 }
 
-Network::Float getHiddenNeuronValue(std::vector<Network::Output::Values> const &, std::size_t layerNum,
+Network::Float getHiddenNeuronValue(std::vector<Vector<Network::Float>> const &, std::size_t layerNum,
                                     std::size_t nodeIndex);
 inline Network::Float getHiddenNeuronInputValue(Network::Output const & output, std::size_t layerNum,
                                                 std::size_t nodeIndex) {

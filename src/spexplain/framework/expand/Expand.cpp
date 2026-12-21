@@ -582,7 +582,7 @@ std::size_t Framework::Expand::fixStableNeuronActivations() {
     std::vector<Network::NeuronInputBounds> sampleDomainBounds;
     if (not sampleDomainIntervals.empty()) {
         std::size_t const nVars = framework.varSize();
-        Network::Values lowers, uppers;
+        Vector<spexplain::Float> lowers, uppers;
         lowers.reserve(nVars);
         uppers.reserve(nVars);
         for (auto const & ival : sampleDomainIntervals) {

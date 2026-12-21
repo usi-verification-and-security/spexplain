@@ -3,9 +3,21 @@
 
 #include "Core.h"
 
-#include <iosfwd>
+#include <cassert>
+#include <ostream>
+#include <ranges>
 
 namespace spexplain {
+// Separated by commas
+template<typename T>
+void print(std::ostream & os, Vector<T> const & values) {
+    assert(not values.empty());
+    os << values.front();
+    for (T const & val : values | std::views::drop(1)) {
+        os << ',' << val;
+    }
+}
+
 template<typename T>
 concept printable = requires(T const & t, std::ostream & os) { t.print(os); };
 
