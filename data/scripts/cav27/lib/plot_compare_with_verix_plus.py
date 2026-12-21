@@ -5,9 +5,8 @@
 #   <output_dir>  the output directory of plot_fc_stats.py (default: <stats_dir>), e.g. data/output/short:
 #                 it holds the VeriX+ CSVs fig-8_comparison-plots_<task><suffix>_verix.csv (of `runme.sh
 #                 plot-performance`; <suffix> is '' for the 50x models and '200' for the 200x ones), and gets the
-#                 PDF plots fig-8_comparison-plots_PAR-2_ours_vs_verix_plus_<layout>_<family>.pdf, ours and VeriX+ at
-#                 every epsilon: ours within the box of the epsilon are the experiments <itp>_eps<percent> of
-#                 cav27/runme.sh, at 100% without the box
+#                 PDF plots fig-8_comparison-plots_PAR-2_ours_vs_verix_plus_<layout>_<family>.pdf, ours (without
+#                 a box around the sample) and VeriX+ at every epsilon
 import os
 import shutil
 import sys
@@ -78,12 +77,11 @@ epsilon_keys = {'100%': 'e=1', '25%': 'e=0.25', '5%': 'e=0.05'}
 
 
 def epsilon_label_suffix(epsilon):
-    # The epsilon in the legend, not 100%: it restricts nothing (ours without the box)
+    # The epsilon in the legend, not 100%: it restricts nothing
     return '' if epsilon == '100%' else ', ' + rename_algorithm(epsilon_keys.get(epsilon, epsilon))
 
 
 def read_ours(task, width):
-    # All the epsilons, in the column 'Epsilon' (split_epsilon)
     path = os.path.join(ours_dir, f'{task}.txt')
     if not os.path.exists(path):
         print(f"Warning: {path} not found, no data of ours for {task}")
@@ -93,7 +91,9 @@ def read_ours(task, width):
     use_stats_timeouts(task, task_timeouts)
     data = data[data['Width'] == width].copy()
     data = rename_methods(data)
+    # Without the boxes around the samples of older runs (the experiments <itp>_eps<percent>)
     data = split_epsilon(data)
+    data = data[data['Epsilon'] == '100%']
     data = rename_itp(data)
     data['Model Size'] = pd.to_numeric(data['Model Size'], errors='coerce')
     data['PAR-2'] = pd.to_numeric(data['PAR-2'], errors='coerce')
@@ -144,7 +144,7 @@ for (layout, (tasks, n_rows)), (family, (width, suffix)) in (
         layers = set()  # model depths, for the top x-axis
         n_relus = int(width)  # ReLUs per hidden layer
         if ours is not None:
-            # The line styles tell apart the epsilons, as of VeriX+
+            # Ours at 100% only (read_ours)
             for (method, algorithm, epsilon), group in ours.groupby(['Method', 'Experiment Name', 'Epsilon'], sort=False,
                                                                     observed=True):
                 label = rename_method_algorithm(method, algorithm) + epsilon_label_suffix(epsilon)

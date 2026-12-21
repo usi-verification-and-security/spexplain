@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 ## Fig. 6: slices of the naive, guide-all and fix-all explanations of heart_attack and loan,
-## and of VeriX-plus (of runme.sh run-verix-plus), from the results of the mode, one figure per epsilon
-## (EPSILON_PERCENTS in modes.sh): ours within the box (100%: without it), VeriX-plus with the epsilon
+## and of VeriX-plus (of runme.sh run-verix-plus), from the results of the mode, one figure per epsilon of VeriX-plus
+## (EPSILON_PERCENTS in modes.sh), each with the same explanations of ours
 ## USAGE: bash lib/interpret_variants.sh [<mode>]   (default: smoke)
 ## The figures go to data/output/cav27/<mode>/
 
@@ -68,21 +68,25 @@ for l in 1 4; do
 
         for percent in ${EPSILON_PERCENTS[@]}; do
             fexps=()
-            ## The epsilon in the legend: it may differ between the explanations
+            ## The epsilon of VeriX-plus in the legend
             labels=()
             for variant in "${VARIANTS[@]}" verix; do
                 if [[ $variant == verix ]]; then
                     fexp="$EXPLANATION_DIR/$model_base/${width}x$l/$dataset_base/verix/eps${percent}.phi.txt"
                 else
-                    fexp="$EXPLANATION_DIR/$model_base/${width}x$l/$dataset_base/$variant/$(epsilon_experiment $strategy $percent).phi.txt"
+                    fexp="$EXPLANATION_DIR/$model_base/${width}x$l/$dataset_base/$variant/$strategy.phi.txt"
                 fi
                 [[ -r $fexp ]] || {
                     printf 'Skipping %s ...\n' "$fexp"
                     continue
                 }
                 fexps+=("$fexp")
-                ## Not 100%: it restricts nothing (as the engine without the box)
-                labels+=("$( [[ $variant == verix ]] && printf VeriX+ || printf %s $variant )$( (( $percent == 100 )) || printf ' (ε=%s%%)' $percent )")
+                ## Not 100%: it restricts nothing
+                if [[ $variant == verix ]]; then
+                    labels+=("VeriX+$( (( $percent == 100 )) || printf ' (ε=%s%%)' $percent )")
+                else
+                    labels+=("$variant")
+                fi
             done
             (( ${#fexps[@]} )) || continue
 

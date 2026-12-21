@@ -93,7 +93,7 @@ def rename_itp(df):
     return df
 
 def split_epsilon(df):
-    # The experiments within the box around the sample (cav27/runme.sh) have the suffix _eps<percent>, e.g.
+    # The experiments within the box around the sample of older runs have the suffix _eps<percent>, e.g.
     # 'fix-all/itp_aweak_bstrong_eps25': moves it into the column 'Epsilon' (e.g. '25%'; '100%' without the box)
     eps = df['Experiment Name'].str.extract(r'_eps([0-9.]+)$')[0]
     df['Epsilon'] = (eps + '%').fillna('100%')

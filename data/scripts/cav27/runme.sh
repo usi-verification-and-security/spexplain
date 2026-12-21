@@ -9,7 +9,7 @@
 ## Actions:
 ##   run            run the experiments of the mode
 ##   run-verix-plus run VeriX-plus on the mode's models and datasets (VERIX_NAMES in modes.sh: all),
-##                  with the mode's timeouts and the perturbations epsilon 1, 0.25 and 0.05 (as the boxes of ours),
+##                  with the mode's timeouts and the perturbations epsilon 1, 0.25 and 0.05 (EPSILON_PERCENTS),
 ##                  as jobs of the same kind of queue as run (see verix/verix1.sh), configured as the original
 ##                  experiments: the random traversal, Marabou without Gurobi (as in the image docker/tacas27):
 ##                  data/explanations/<name>/<width>x<depth>/<dataset>/verix/eps{100,25,5}.phi.txt
@@ -23,11 +23,11 @@
 ##                  data/output/cav27/<mode>/fig-*.pdf, with the tables as
 ##                  data/output/cav27/<mode>/fig-5-performance-plots_<name>.csv and
 ##                  data/output/cav27/<mode>/fig-9_CNN_performance-plots_<name>_cnn.csv (run collect-stats first);
-##                  (all at 100%, i.e. without the boxes); and the comparison with plot_compare_with_verix_plus.py:
+##                  and the comparison with plot_compare_with_verix_plus.py:
 ##                  ours and VeriX-plus at every epsilon (ours only without the results of run-verix-plus of the
 ##                  mode; with them, also their run times as
 ##                  data/output/cav27/<mode>/fig-8_comparison-plots_<name>[200]_verix.csv)
-##   interpret      make the interpretation figures from the mode's explanations, ours and VeriX-plus per epsilon
+##   interpret      make the interpretation figures from the mode's explanations, ours next to VeriX-plus per epsilon
 ##                  in Figs. 6 and 7, with
 ##                  lib/interpret_norm.sh (Fig. 7, mnist), lib/interpret_diam.sh (Fig. 11, heart_attack and loan),
 ##                  lib/interpret_variants.sh (Fig. 6, heart_attack and loan)
@@ -35,8 +35,7 @@
 ##                  data/output/cav27/<mode>/* (after run and run-verix-plus)
 ##   relaxed-features
 ##                  the relaxed features of the mode's explanations of run-verix-plus and of ours as in Fig. 8
-##                  (naive/guide-all/fix-all/hybrid, itp_aweak_bstrong, also within the boxes 25% and 5%: the
-##                  configurations '<variant> <epsilon>'), with relaxed_features.py:
+##                  (naive/guide-all/fix-all/hybrid, itp_aweak_bstrong), with relaxed_features.py:
 ##                  the features not fixed to the value of the sample, the mean Linf diameter and inner and
 ##                  outer widths of the features within [0,1] (of the largest Linf ball around the sample, of
 ##                  the axis-parallel segments through the sample, of the projections),
@@ -47,13 +46,8 @@
 ##                  the results per explanation are kept in <STATS_DIR>/<mode>/relaxed/ (until they or
 ##                  relaxed_features.py change)
 ##
-## To compare the tables of plot-performance of two runs (e.g. of two engines), also per method and epsilon:
+## To compare the tables of plot-performance of two runs (e.g. of two engines), also per method:
 ##   ./compare_performance.py <new output dir> <old output dir>   # e.g. two data/output/cav27/<mode>/
-##
-## Every mode runs the experiments of EXPERIMENTS_SPEC (cav27: the interpolants of plain_itp) as before, i.e. at 100%,
-## without a box, and the weak interpolant also within the boxes around the samples of the relative radii 25% and 5%
-## (itp_aweak_bstrong_eps{25,5}, with --domain-epsilon 0.25 and 0.05, see DOMAIN_EPSILON_EXPERIMENTS in lib/modes.sh),
-## of the .nnet models only (not the CNN models: the engine for ONNX networks lacks --domain-epsilon).
 ##
 ## Modes (see lib/modes.sh):
 ##   In every mode but smoke, run also runs the unsat cores of interpolants 'itp aweak, bstrong; ucore min'
@@ -61,12 +55,12 @@
 ##   with the timeout per explanation 20m
 ##   smoke     dataset <name>_s100_scaled_smoke.csv (the important samples);
 ##             50x1-50x6 only, without cifar and gtsrb, guide-all/fix-all/hybrid,
-##             itp_aweak_bstrong (and within the boxes),
+##             itp_aweak_bstrong,
 ##             timeout per explanation 1m (tabular) or 5m (mnist)
 ##   short     as long, but dataset <name>_s100_scaled_short.csv (8 samples, the first 8 of long)
 ##             and timeouts per explanation 200s (tabular), 300s (mnist), 400s (cifar) and 600s (gtsrb)
 ##   long      dataset <name>_s100_scaled_long.csv (20 samples: those of short, then 12 more);
-##             50x: everything, 200x: itp_aweak_bstrong only (and within the boxes)
+##             50x: everything, 200x: itp_aweak_bstrong only
 ##   full      dataset <name>_s100_scaled.csv (100 samples); everything
 ## smoke, short and long leave out the deep models where naive or guide-all mostly times out.
 ## CNN (ONNX) models, as jobs of the same queue, in every mode (see CNN_* in lib/modes.sh):
@@ -559,7 +553,7 @@ function run_job {
         ## The unsat cores of interpolants (see UCORE_EXPERIMENTS in modes.sh) need OpenSMT
         local options=$OPTIONS
         [[ $experiment == ucore_* ]] && options+=" -V opensmt"
-        ## Within the box around the sample (DOMAIN_EPSILON_EXPERIMENTS in modes.sh): <experiment>_eps<percent>
+        ## Within the box around the sample: <experiment>_eps<percent> (not in spec/experiments/cav27, e.g. of 'all')
         [[ $experiment =~ _eps([0-9.]+)$ ]] &&
             options+=" --domain-epsilon $(awk -v p=${BASH_REMATCH[1]} 'BEGIN { print p/100 }')"
 
@@ -1011,16 +1005,16 @@ function action_interpret {
 ## The other tools, of run-<tool> (their results in the variant <tool>), with their labels in the tables
 RELAXED_TOOLS=(verix)
 declare -A RELAXED_TOOL_LABELS=([verix]=VeriX+)
-## Ours, as in Fig. 8 (plot_compare_with_verix_plus.py), also within the boxes (DOMAIN_EPSILON_EXPERIMENTS in modes.sh)
+## Ours, as in Fig. 8 (plot_compare_with_verix_plus.py)
 RELAXED_OURS_VARIANTS=(naive guide-all fix-all hybrid)
-RELAXED_OURS_EXPERIMENTS=(itp_aweak_bstrong "${DOMAIN_EPSILON_EXPERIMENTS[@]}")
+RELAXED_OURS_EXPERIMENT=itp_aweak_bstrong
 
 ## Prints the explanations of the mode to analyze, one per line:
 ## <name> <width> <depth> <tool label> <configuration> <phi file> <dataset> <model> <cache file> <outer: 0/1>
 function relaxed_tasks {
     local relaxed_dir=${STATS_DIR:-$PWD/stats/cav27}/$MODE/relaxed
     local outer_filter=${OUTER_FILTER-'^(heart_attack|obesity|loan)/|^mnist/50x[14]/'}
-    local width i name dataset depth model_id model dir tool experiment variant phi outer config_suffix
+    local width i name dataset depth model_id model dir tool experiment variant phi outer
     for width in ${WIDTHS[@]}; do
         set_mode_for_width $width || continue
 
@@ -1049,18 +1043,13 @@ function relaxed_tasks {
 
                 outer=0
                 [[ -n $outer_filter && $name/$model_id/ =~ $outer_filter ]] && outer=1
-                ## The configurations grouped by the epsilon, e.g. 'fix-all' (100%), then 'fix-all 25%'
-                for experiment in ${RELAXED_OURS_EXPERIMENTS[@]}; do
-                    config_suffix=
-                    [[ $experiment =~ _eps([0-9.]+)$ ]] && config_suffix=" ${BASH_REMATCH[1]}%"
-                    for variant in ${RELAXED_OURS_VARIANTS[@]}; do
-                        [[ -n $FILTER && ! $name/$model_id/$variant/$experiment =~ $FILTER ]] && continue
-                        phi="$DATA_DIR/explanations/$dir/$variant/$experiment.phi.txt"
-                        [[ -s $phi ]] || continue
-                        printf "%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n" $name $width $depth Ours "$variant$config_suffix" \
-                            "$phi" "$dataset" "$model" \
-                            "$relaxed_dir/$dir/$variant/$experiment$( (( $outer )) && printf .outer ).txt" $outer
-                    done
+                experiment=$RELAXED_OURS_EXPERIMENT
+                for variant in ${RELAXED_OURS_VARIANTS[@]}; do
+                    [[ -n $FILTER && ! $name/$model_id/$variant/$experiment =~ $FILTER ]] && continue
+                    phi="$DATA_DIR/explanations/$dir/$variant/$experiment.phi.txt"
+                    [[ -s $phi ]] || continue
+                    printf "%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n" $name $width $depth Ours $variant "$phi" "$dataset" \
+                        "$model" "$relaxed_dir/$dir/$variant/$experiment$( (( $outer )) && printf .outer ).txt" $outer
                 done
             done
         done
