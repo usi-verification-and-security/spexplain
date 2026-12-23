@@ -1,5 +1,5 @@
 % All the tables of the relaxed features (see table_relaxed.py) in one PDF: those that exist of
-% table-relaxed_<name>[200].tex in the current directory (or \outdir), with the mode in the title (\mode).
+% table-relaxed_<name>[200|_cnn].tex in the current directory (or \outdir), with the mode in the title (\mode).
 % Normally by runme.sh relaxed-features <mode>, into data/output/<mode>/table-relaxed.pdf;
 % by hand (one run): cd data/output/<mode> && pdflatex <path>/tables_relaxed.tex
 \documentclass{article}
@@ -22,10 +22,11 @@ the bound of its domain counts only one side, e.g.\ an $\varepsilon$-box of MNIS
 $2\varepsilon$); per feature, Diam.\ $\le$ Inner $\le$ Outer.
 
 \foreach \name in {heart_attack,obesity,loan,mnist,gtsrb,cifar}{%
-  \foreach \width in {,200}{%
+  \foreach \width in {,200,_cnn}{%
     \edef\file{\outdir/table-relaxed_\name\width.tex}%
+    \edef\tabletitle{\name\width}%
     \IfFileExists{\file}{%
-      \subsection*{\texttt{\detokenize\expandafter{\name}}\width}
+      \subsection*{\texttt{\detokenize\expandafter{\tabletitle}}}
       \begin{adjustbox}{max width=\linewidth}\input{\file}\end{adjustbox}
     }{}%
   }%

@@ -40,9 +40,11 @@
 ##                  outer widths of the features within [0,1] (of the largest Linf ball around the sample, of
 ##                  the axis-parallel segments through the sample, of the projections),
 ##                  of the convex explanations, with the counts of the convex and the non-convex ones,
-##                  as data/output/cav27/<mode>/table-relaxed_<name>[200].{csv,tex} (see table_relaxed.py),
+##                  as data/output/cav27/<mode>/table-relaxed_<name>[200|_cnn].{csv,tex} (see table_relaxed.py),
 ##                  all of them in data/output/cav27/<mode>/table-relaxed.pdf (if pdflatex, tables_relaxed.tex);
 ##                  the outer widths of the non-interval explanations (ours) only of the models of OUTER_FILTER;
+##                  only the models up to the depth RELAXED_MAX_DEPTH, and the CNN models (ours only) up to
+##                  RELAXED_MAX_CNN_DEPTH;
 ##                  the results per explanation are kept in <STATS_DIR>/<mode>/relaxed/ (until they or
 ##                  relaxed_features.py change)
 ##
@@ -105,9 +107,12 @@
 ##   VERIX_DIR         run-verix-plus: VeriX-plus (default: ~/VeriX-plus)
 ##   VERIX_ORDER       run-verix-plus: the traversal order of VeriX-plus (default: random,
 ##                     as in the original experiments; e.g. bounds)
-##   OUTER_FILTER      relaxed-features: regex over '<name>/<width>x<idx>/' of the models whose non-interval
-##                     explanations (ours) get the outer widths, by two linear programs per feature; empty: none
-##                     (default: '^(heart_attack|obesity|loan)/|^mnist/50x[14]/')
+##   OUTER_FILTER      relaxed-features: regex over '<name>/<width>x<idx>/' (and '<name>/cnn/<id>/') of the models
+##                     whose non-interval explanations (ours) get the outer widths, by two linear programs per
+##                     feature, e.g. '^(heart_attack|obesity|loan)/|^mnist/50x[14]/' (default: empty, none)
+##   RELAXED_MAX_DEPTH relaxed-features: the largest depth of the models (default: 6)
+##   RELAXED_MAX_CNN_DEPTH
+##                     relaxed-features: the largest depth of the CNN models (default: 2)
 ##   WRAPPER           if set, submit this script through it (e.g. sbatch.sh) instead of running it;
 ##                     runme_distributed.sh submits a whole mode as batches of whole models that fill the nodes
 
@@ -992,10 +997,13 @@ RELAXED_OURS_VARIANTS=(naive guide-all fix-all hybrid)
 RELAXED_OURS_EXPERIMENT=itp_aweak_bstrong
 
 ## Prints the explanations of the mode to analyze, one per line:
-## <name> <width> <depth> <tool label> <configuration> <phi file> <dataset> <model> <cache file> <outer: 0/1>
+## <name> <width> <depth> <tool label> <configuration> <phi file> <dataset> <model> <cache file> <outer: 0/1>,
+## of the CNN models with the width cnn and the model id as the depth (e.g. NS1)
 function relaxed_tasks {
     local relaxed_dir=${STATS_DIR:-$PWD/stats/cav27}/$MODE/relaxed
-    local outer_filter=${OUTER_FILTER-'^(heart_attack|obesity|loan)/|^mnist/50x[14]/'}
+    local outer_filter=$OUTER_FILTER
+    local max_depth=${RELAXED_MAX_DEPTH:-6}
+    local max_cnn_depth=${RELAXED_MAX_CNN_DEPTH:-2}
     local width i name dataset depth model_id model dir tool experiment variant phi outer
     for width in ${WIDTHS[@]}; do
         set_mode_for_width $width || continue
@@ -1007,6 +1015,7 @@ function relaxed_tasks {
             [[ -r $dataset ]] || continue
 
             for depth in $(model_depths $name); do
+                (( $depth <= $max_depth )) || continue
                 model_id=${width}x$depth
                 model="$DATA_DIR/models/$name/${name}_$model_id.nnet"
                 dir="$name/$model_id/$(dataset_dir $name "$dataset")"
@@ -1032,6 +1041,35 @@ function relaxed_tasks {
                     [[ -s $phi ]] || continue
                     printf "%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n" $name $width $depth Ours $variant "$phi" "$dataset" \
                         "$model" "$relaxed_dir/$dir/$variant/$experiment$( (( $outer )) && printf .outer ).txt" $outer
+                done
+            done
+        done
+    done
+
+    local family
+    for name in ${CNN_NAMES[@]}; do
+        mode_includes_benchmark $name || continue
+        dataset=$(mode_dataset $name)
+        [[ -r $dataset ]] || continue
+
+        for family in ${CNN_FAMILIES[@]}; do
+            for depth in ${CNN_DEPTHS[@]}; do
+                (( $depth <= $max_cnn_depth )) || continue
+                model_id=$family$depth
+                model="$DATA_DIR/models/$name/$CNN_MODEL_SET/$model_id.onnx"
+                dir="$name/$CNN_MODEL_SET/$model_id/$(dataset_dir $name "$dataset")"
+
+                outer=0
+                [[ -n $outer_filter && $name/$CNN_MODEL_SET/$model_id/ =~ $outer_filter ]] && outer=1
+                experiment=$RELAXED_OURS_EXPERIMENT
+                for variant in ${RELAXED_OURS_VARIANTS[@]}; do
+                    is_cnn_excluded $name $family $depth $variant && continue
+                    [[ -n $FILTER && ! $name/$model_id/$variant/$experiment =~ $FILTER ]] && continue
+                    phi="$DATA_DIR/explanations/$dir/$variant/$experiment.phi.txt"
+                    [[ -s $phi ]] || continue
+                    printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n" $name cnn $model_id Ours $variant "$phi" \
+                        "$dataset" "$model" \
+                        "$relaxed_dir/$dir/$variant/$experiment$( (( $outer )) && printf .outer ).txt" $outer
                 done
             done
         done
@@ -1076,8 +1114,8 @@ export -f relaxed_one
 function action_relaxed_features {
     local output_dir=$DATA_DIR/output/cav27/$MODE
 
-    "$PYTHON" -c 'import numpy, scipy, pyparsing' 2>/dev/null || {
-        printf "%s lacks numpy, scipy or pyparsing (as for spexplain interpret); set PYTHON to a Python that has them.\n" "$PYTHON" >&2
+    "$PYTHON" -c 'import numpy, scipy' 2>/dev/null || {
+        printf "%s lacks numpy or scipy (as for spexplain interpret); set PYTHON to a Python that has them.\n" "$PYTHON" >&2
         exit 1
     }
 
@@ -1085,7 +1123,7 @@ function action_relaxed_features {
     relaxed_tasks >"$tasks"
     local n_tasks=$(wc -l <"$tasks")
     (( $n_tasks )) || {
-        printf "No explanations of run-verix-plus or of ours (as in Fig. 8) in the mode.\n" >&2
+        printf "No explanations of run-verix-plus or of ours (as in Fig. 8 and of the CNN models) in the mode.\n" >&2
         rm -f "$tasks"
         exit 1
     }
@@ -1114,11 +1152,15 @@ function action_relaxed_features {
             failed=1
     fi
 
-    ## One CSV per benchmark and width: the means over the convex explanations, and the counts of the explanations
+    ## One CSV per benchmark and width (and of the CNN models): the means over the convex explanations, and the counts of the explanations
     ## without the timeouts (the non-convex ones are only counted, see relaxed_features.py)
     local name width csv tmp
     while IFS=$'\t' read -r name width; do
-        csv="$output_dir/table-relaxed_${name}$( (( $width == 50 )) || printf %s $width ).csv"
+        case $width in
+        50)  csv="$output_dir/table-relaxed_$name.csv" ;;
+        cnn) csv="$output_dir/table-relaxed_${name}_cnn.csv" ;;
+        *)   csv="$output_dir/table-relaxed_$name$width.csv" ;;
+        esac
         ## Via a new file, as the caches
         tmp=$(mktemp "$csv.XXXXXX") && chmod $(printf %o $(( 0666 & ~0$(umask) ))) "$tmp" || exit 1
         {

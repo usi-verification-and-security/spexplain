@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-## The LaTeX tables of the relaxed features (runme.sh relaxed-features): for each table-relaxed_<name>[200].csv
-## in the output directory, table-relaxed_<name>[200].tex, with a row per model and a column per tool and its
+## The LaTeX tables of the relaxed features (runme.sh relaxed-features): for each
+## table-relaxed_<name>[200|_cnn].csv in the output directory, table-relaxed_<name>[200|_cnn].tex, with a row per
+## model (its depth, or the id of a CNN model, e.g. NS1) and a column per tool and its
 ## configuration (VeriX+ and CORA per epsilon, ours per variant), each of four cells: the convex explanations of
 ## all of them without the timeouts [%], and over the convex ones: the relaxed features [%], the mean Linf diameter,
 ## and the interval [mean inner width, mean outer width] of the features [%] (diameter <= inner <= outer); '--' if
@@ -27,7 +28,7 @@ def check_row(row):
     if any(row.get(c) in (None, '') for c in COLUMNS) or None in row:
         raise MalformedError('missing or extra fields')
     try:
-        int(row['Model Size']), int(row['Convex']), int(row['Non-convex'])
+        int(row['Convex']), int(row['Non-convex'])
         for c in COLUMNS[5:]:
             if row[c] != '-':
                 float(row[c])
@@ -95,7 +96,10 @@ def write_table(csv_path):
         if size not in sizes:
             sizes.append(size)
         table[(size, row['Tool'], row['Configuration'])] = cells(row)
-    sizes.sort(key=int)
+    # The depths in their order; the CNN models (e.g. NS1) as in the CSV
+    depths = all(s.isdigit() for s in sizes)
+    if depths:
+        sizes.sort(key=int)
     n_sub = len(SUBCOLUMNS)
 
     def escape(s):
@@ -117,8 +121,8 @@ def write_table(csv_path):
         ' (diameter <= inner <= outer); by runme.sh relaxed-features from ' + csv_path.name,
         r'\begin{tabular}{r' + 'r' * n_sub * len(columns) + '}',
         r'\toprule',
-        ' & '.join(['Layers'] + [rf'\multicolumn{{{n_sub * len(configs[t])}}}{{c}}{{{escape(t)}}}' for t in tools])
-        + r' \\',
+        ' & '.join(['Layers' if depths else 'Model']
+                   + [rf'\multicolumn{{{n_sub * len(configs[t])}}}{{c}}{{{escape(t)}}}' for t in tools]) + r' \\',
         ' '.join(tool_rules),
         ' & '.join([''] + [rf'\multicolumn{{{n_sub}}}{{c}}{{{escape(c)}}}' for _, c in columns]) + r' \\',
         ' '.join(config_rules),
