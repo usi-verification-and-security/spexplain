@@ -260,7 +260,7 @@ if (( $RESUME )); then
         (( n_failed_total += n_failed, n_remaining_total += n_remaining ))
         printf "Batch %d: %d failed, %d remaining\n" $batch $n_failed $n_remaining
         [[ $DRY_RUN == 1 ]] && (( $n_failed + $n_remaining )) &&
-            sed -n '/^Failed jobs:/,$p' <<<"$state" | sed '/./s/^/  /'
+            sed -n '/^\(Failed\|Remaining\) jobs:/,$p' <<<"$state" | sed '/./s/^/  /'
         (( $n_remaining || ($RESUME == 2 && $n_failed) )) && to_submit+=("$batch")
     done < <(read_batches "$INDEX")
 
