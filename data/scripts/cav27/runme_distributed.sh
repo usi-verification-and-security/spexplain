@@ -34,7 +34,7 @@
 ##   NPROC             the hardware threads of a node, as nproc prints there (default: 256)
 ##   CPU_PERCENTAGE    percentage of NPROC to use (default: 50)
 ##   NODE_TIME_LIMIT   the maximum time limit of a batch, e.g. 24h or 30m (default: 24h)
-##   TIME_MARGIN       percentage added to the worst case of a batch (default: 10)
+##   TIME_MARGIN       percentage added to the worst case of a batch (default: 25)
 ##   BATCH_TIME_TARGET percentage of NODE_TIME_LIMIT that a batch takes, more only for a model whose worst case
 ##                     alone is over it; lower makes more, shorter batches running at the same time (default: 25)
 ##   FILTER            regex over the job ids: only the models with a matching job (all their jobs run)
@@ -111,7 +111,7 @@ done
 NPROC=${NPROC:-256}
 export CPU_PERCENTAGE=${CPU_PERCENTAGE:-50}
 NODE_TIME_LIMIT=${NODE_TIME_LIMIT:-24h}
-TIME_MARGIN=${TIME_MARGIN:-10}
+TIME_MARGIN=${TIME_MARGIN:-25}
 BATCH_TIME_TARGET=${BATCH_TIME_TARGET:-25}
 ## The batches compute the same slots (see runme.sh)
 export CPUS=$NPROC
