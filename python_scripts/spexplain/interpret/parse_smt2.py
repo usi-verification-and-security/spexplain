@@ -4,10 +4,10 @@ of the functions interpret or parse_and_interpret is a numpy array of shape C x 
 of inequalities, and each row r = (r_1, ..., r_{N+1}) encodes an inequality: x_1 r_1 + ... + x_N r_N + r_{N+1} >= 0.
 """
 
+import re
 from fractions import Fraction
 
 import numpy as np
-import pyparsing as pp
 
 
 # A term that is not linear: with an if-then-else, or a product or a division of non-constant terms
@@ -143,29 +143,34 @@ def _interpret_inequality(l,v):
     else:
         raise Exception('Do not understand inequality %s' % l)
 
-# Make the pyparsing parser which tokenizes an input string into a Python list
-def _make_parser():
-    LP = pp.Literal("(").suppress()
-    RP = pp.Literal(")").suppress()
-
-    # Also the annotations (! <term> :<keyword> [<value>]...), see formula.parse
-    chars = pp.alphanums + '_<>=.+-*/!:' 
-    String = pp.Word(chars)
-
-    SExpr = pp.Forward()
-
-    SExprList = pp.Group(pp.ZeroOrMore(SExpr | String))
-    SExpr << (LP + SExprList + RP)
-
-    return SExpr
+# The tokens: the parentheses and the strings, also of the annotations (! <term> :<keyword> [<value>]...), see
+# formula.parse, separated by the whitespace of SMT-LIB (space, tab, line feed, carriage return); any other character
+# is invalid
+_TOKEN = re.compile(r'(?P<token>[()]|[A-Za-z0-9_<>=.+\-*/!:]+)|(?P<invalid>[^ \t\n\r])')
 
 ############### PUBLIC INTERFACE ###############
 
 # Parse smt2 (lisp)-style expression, returning a nested list of the tokens.
+# Only the first expression, the rest is ignored; ValueError if invalid. (By hand: pyparsing takes minutes on the
+# explanations of megabytes.)
 def parse(s):
-    parser = _make_parser()
-    res = parser.parseString(s)
-    return res.asList()
+    stack = []
+    for m in _TOKEN.finditer(s):
+        tok = m['token']
+        if tok is None:
+            raise ValueError('invalid character %r at position %d' % (m['invalid'], m.start()))
+        if tok == '(':
+            stack.append([])
+        elif not stack:
+            raise ValueError('expected ( at position %d' % m.start())
+        elif tok == ')':
+            expr = stack.pop()
+            if not stack:
+                return [expr]
+            stack[-1].append(expr)
+        else:
+            stack[-1].append(tok)
+    raise ValueError('unbalanced parentheses' if stack else 'no expression')
 
 # Interpret a list of parsed inequalities, returns an array of coefficients as follows:
 # the output is a numpy array of shape C x (N+1), where each row r = (r_1, ..., r_{N+1}) encodes an inequality: x_1 r_1 + ... + x_N r_N + r_{N+1} >= 0.

@@ -185,8 +185,10 @@ def _defines(row, col, layers):
 def _eliminate(A, B, columns, names, layers):
     """Eliminate the variables of the columns by their definitions: the equalities (pairs of opposite rows) of
     A z <= B that define them (see _defines), not e.g. the definitions of the neurons of the next layers."""
+    # The eliminations keep the pairs opposite (the same multiple of the definition is subtracted from both)
+    all_pairs = np.array(list(equalities(A, B).items()), dtype=int).reshape(-1, 2)
     for col in columns:
-        pairs = [(i, j) for i, j in equalities(A, B).items() if _defines(A[i], col, layers)]
+        pairs = [(i, j) for i, j in all_pairs[A[all_pairs[:, 0], col] != 0] if _defines(A[i], col, layers)]
         # Future work: the definitions by inequalities (e.g. the over-approximations of the ReLU)
         if not pairs:
             raise Error(f'The neuron variable {names[col]} is not defined by an equality (where it is the only '
@@ -194,10 +196,11 @@ def _eliminate(A, B, columns, names, layers):
                         'over-approximations) are not supported yet')
         i, j = max(pairs, key=lambda ij: abs(A[ij[0], col]))
         row, b = A[i].copy(), B[i]
-        factors = A[:, col] / row[col]
-        A -= np.outer(factors, row)
-        B -= factors * b
-        A[:, col] = 0
+        rows = np.flatnonzero(A[:, col])
+        factors = A[rows, col] / row[col]
+        A[rows] -= np.outer(factors, row)
+        B[rows] -= factors * b
+        A[rows, col] = 0
     # The constraints without variables left
     constant = ~A.any(axis=1)
     if np.any(B[constant] < -1e-9 * np.maximum(1, np.abs(B[constant]))):
@@ -246,7 +249,10 @@ def parse(explanation, n_vars):
     - the others are not supported (UndefinedNeuronVarError): the explanation would be incomplete, its meaning would
       depend on the network.
     """
-    tree = parse_smt2.parse(explanation)
+    try:
+        tree = parse_smt2.parse(explanation)
+    except ValueError as e:
+        raise Error(f'Invalid explanation: {e}: {explanation[:100]}')
     if len(tree) != 1:
         raise Error(f'Invalid explanation: {explanation[:100]}')
     marked = set()
@@ -296,7 +302,8 @@ def parse(explanation, n_vars):
         A, B = _resolve_relations(A, B, relations, variables, n_vars, layers)
     defined = {neuron_var(v) for v in marked | _defined_by_equality(tree, set()) if neuron_var(v)}
     # Otherwise by the equalities that define them
-    defined |= {kj for kj in neurons for i in equalities(A, B) if _defines(A[i], column[kj], layers)}
+    pairs = equalities(A, B)
+    defined |= {kj for kj in neurons for i in pairs if _defines(A[i], column[kj], layers)}
     undefined = [kj for kj in neurons if kj not in defined]
     if undefined:
         names = ' '.join(neuron_var_name(*kj) for kj in undefined[:5]) + (' ...' if len(undefined) > 5 else '')

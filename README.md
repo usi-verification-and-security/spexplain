@@ -58,7 +58,7 @@ compliant compiler and the following tools, libraries and headers installed:
 Running the tool by `./spexplain` (see [Running the tool](#running-the-tool)) requires Python 3 and,
 depending on the action:
 
- - `interpret` and `list`: the Python packages numpy, scipy, matplotlib and pyparsing
+ - `interpret` and `list`: the Python packages numpy, scipy and matplotlib
  - `interpret` with the visualization `mathexpr` written as PDF: `pdflatex` with the LaTeX packages
    `standalone` and `varwidth`; showing the PDF (`--show`) uses `xdg-open`
  - `explain` with `--fix-default-sample-neuron-activations adversarial`: the Python packages pandas and torch
@@ -66,7 +66,7 @@ depending on the action:
 For example, on Debian 13, all of them are installed by
 ```
 sudo apt-get install build-essential cmake make git bison flex libgmp-dev wget python3 python3-dev \
-    python3-numpy python3-scipy python3-matplotlib python3-pyparsing python3-pandas python3-torch \
+    python3-numpy python3-scipy python3-matplotlib python3-pandas python3-torch \
     texlive-latex-base texlive-latex-extra xdg-utils
 ```
 If the Python packages are not available from your system, install them with `pip`,
@@ -74,7 +74,7 @@ e.g. into a virtual environment:
 ```
 python3 -m venv .venv
 . .venv/bin/activate
-pip install numpy scipy matplotlib pyparsing pandas torch
+pip install numpy scipy matplotlib pandas torch
 ```
 
 The [Docker image](docker/tacas27) contains all of the above, with SpExplAIn already built.
@@ -454,7 +454,7 @@ Visualizing an extracted explanation using `--visualize`
 is equivalent to first extracting it into a file and then visualizing the file directly
 (e.g., using `pixel`).
 
-The action requires the Python packages NumPy, SciPy, pyparsing, and Matplotlib.
+The action requires the Python packages NumPy, SciPy, and Matplotlib.
 
 ### `list`
 
