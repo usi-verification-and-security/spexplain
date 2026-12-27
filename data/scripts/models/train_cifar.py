@@ -26,7 +26,7 @@ def load_data(data_root):
 
 if __name__ == '__main__':
     main(Config(
-        name="cifar", save_dir="./data/models/cifar10", num_outputs=10, data_root="./data/datasets/cifar10",
+        name="cifar", save_dir="./data/models/cifar", num_outputs=10, data_root="./data/datasets/cifar",
         batch_size=128, epochs=50, cosine=True, learning_rate=3e-4, weight_decay=0, augment=augment,
         num_layers=(*range(1, 11), 12, 14, 18, 24, 30),
     ), load_data)

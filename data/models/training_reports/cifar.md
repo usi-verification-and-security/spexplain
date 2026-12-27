@@ -17,7 +17,7 @@ They replace all previous networks of these sizes, so that the whole series is t
 | Classes | 0 airplane, 1 automobile, 2 bird, 3 cat, 4 deer, 5 dog, 6 frog, 7 horse, 8 ship, 9 truck |
 | Split | 45000 training and 5000 validation points (random, seed 42), the original 10000 test points |
 
-The inputs have the same scale as `cifar_s100_scaled*.csv` in the branch `dev`.
+The inputs have the same scale as `cifar_s100_scaled*.csv`.
 
 ## Configuration
 
@@ -101,7 +101,7 @@ To train such networks: `train_cifar.py --no-augment --weight-decay 1e-3`.
 
 ## Files
 
-All networks are in `data/models/cifar10`, each in three formats:
+All networks are in `data/models/cifar`, each in three formats:
 
 | Format | Created with |
 |---|---|
@@ -110,8 +110,6 @@ All networks are in `data/models/cifar10`, each in three formats:
 | `.onnx` | `python_scripts/convert_pth_to_onnx.py`; opset 15, batch size 1 |
 
 The outputs of the formats were compared on test points (`.nnet`: all 10000, `.onnx`: 1000 random ones). They differ by at most 3e-04 (`.nnet`) and 8e-05 (`.onnx`), which is rounding. The predicted classes are the same, except for one point each with 50x9 and 50x12, where `.pth` and `.nnet` disagree because two classes are practically tied.
-
-In the branch `dev`, the CIFAR networks are in `data/models/cifar` instead.
 
 ## Reproducing
 
@@ -123,7 +121,7 @@ python data/scripts/models/train_cifar.py
 python data/scripts/models/train_cifar.py --hidden-sizes 50 --num-layers 12 14
 
 PYTHONPATH=. python data/scripts/models/pytorch2nnet.py cifar --num-layers 1 2 3 4 5 6 7 8 9 10 12 14 18 24 30
-python python_scripts/convert_pth_to_onnx.py data/models/cifar10 --overwrite --verify --tol 1e-3
+python python_scripts/convert_pth_to_onnx.py data/models/cifar --overwrite --verify --tol 1e-3
 ```
 
 The networks were trained on a CPU (one thread per network) with PyTorch 2.12.0; other versions or hardware may give slightly different weights.

@@ -13,9 +13,6 @@ import torch
 from models import FCNet, FCNetBinary
 from python_scripts.nnet_utils.writeNNet import writeNNet
 
-# The directories in data/models that are not named as the networks
-model_dirs = {"cifar": "cifar10"}
-
 
 def pytorch2nnet(model, nnetFile, input_min=-1000000, input_max=1000000):
     # Extract weights and biases from the model
@@ -71,9 +68,9 @@ if __name__ == '__main__':
     parser.add_argument("--hidden-sizes", type=int, nargs="+", default=[50, 200])
     parser.add_argument("--num-layers", type=int, nargs="+", default=[*range(1, 11), 12, 14],
                         help="numbers of hidden layers")
-    parser.add_argument("--models-dir", help="default: data/models/<directory of the task>")
+    parser.add_argument("--models-dir", help="default: data/models/<task>")
     args = parser.parse_args()
-    models_dir = args.models_dir or f"data/models/{model_dirs.get(args.task, args.task)}"
+    models_dir = args.models_dir or f"data/models/{args.task}"
 
     for hidden_size in args.hidden_sizes:
         for num_layers in args.num_layers:

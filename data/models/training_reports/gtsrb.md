@@ -18,7 +18,7 @@ They replace all previous networks of these sizes.
 | Split | 23880 training and 2760 validation points, the original 12630 test points |
 
 - **The validation data consists of whole tracks.** The training data has 30 almost identical images of each physical sign (a track). With a random split, the validation data would be nearly the same as the training data. About 10% of the tracks of each class are used.
-- The inputs have the same scale as `gtsrb_s100_scaled*.csv` in the branch `dev`.
+- The inputs have the same scale as `gtsrb_s100_scaled*.csv`.
 
 ## Configuration
 
