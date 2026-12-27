@@ -1,14 +1,20 @@
-from itertools import product
+"""Convert the trained .pth networks to .nnet.
+
+Usage (from the repository root):
+    PYTHONPATH=. python data/scripts/models/pytorch2nnet.py gtsrb
+    PYTHONPATH=. python data/scripts/models/pytorch2nnet.py mnist --hidden-sizes 200 --num-layers 9 10
+
+The input bounds are [0,1], as the networks are trained on inputs in this range.
+"""
+import argparse
 
 import torch
 
+from models import FCNet, FCNetBinary
 from python_scripts.nnet_utils.writeNNet import writeNNet
-# from Models import *
-from models import *
-import torch
 
-
-import torch
+# The directories in data/models that are not named as the networks
+model_dirs = {"cifar": "cifar10"}
 
 
 def pytorch2nnet(model, nnetFile, input_min=-1000000, input_max=1000000):
@@ -49,79 +55,28 @@ def pytorch2nnet(model, nnetFile, input_min=-1000000, input_max=1000000):
     writeNNet(weights, biases, input_mins, input_maxes, means, ranges, nnetFile)
 
 
-########################
-# Hyperparameters
-########################
-model_task = "obesity"  # options: "mnist", "cifar", "gtsrb", "heart_attack", "obesity"
-scaled = True
-hidden_layers_sizes = [50, 200]
-num_layers_list = [*range(1, 11), 12, 14]
+def load_model(path):
+    checkpoint = torch.load(path, map_location="cpu")
+    sizes = checkpoint["input_dim"], checkpoint["hidden_size"], checkpoint["num_layers"]
+    # The networks with a single output (heart_attack) store output_dim instead of num_classes
+    num_outputs = checkpoint["num_classes"] if "num_classes" in checkpoint else checkpoint["output_dim"]
+    model = FCNetBinary(*sizes) if num_outputs == 1 else FCNet(*sizes, num_outputs)
+    model.load_state_dict(checkpoint["model_state_dict"])
+    return model.eval()
 
-for hidden_layers_size, num_layers in product(hidden_layers_sizes, num_layers_list):
 
-    pytorchFile = f"data/models/{model_task}/{model_task}_{hidden_layers_size}x{num_layers}.pth"
-    nnetFile= f"data/models/{model_task}/{model_task}_{hidden_layers_size}x{num_layers}.nnet"
-    checkpoint = torch.load(pytorchFile, map_location=torch.device('cpu'))
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    parser.add_argument("task", choices=["cifar", "gtsrb", "heart_attack", "mnist", "obesity"])
+    parser.add_argument("--hidden-sizes", type=int, nargs="+", default=[50, 200])
+    parser.add_argument("--num-layers", type=int, nargs="+", default=[*range(1, 11), 12, 14],
+                        help="numbers of hidden layers")
+    parser.add_argument("--models-dir", help="default: data/models/<directory of the task>")
+    args = parser.parse_args()
+    models_dir = args.models_dir or f"data/models/{model_dirs.get(args.task, args.task)}"
 
-    # Extract hyperparameters from checkpoint
-    try:
-        input_dim = checkpoint["input_dim"]
-        hidden_size = checkpoint["hidden_size"]
-        num_layers = checkpoint["num_layers"]
-        try:
-            num_classes = checkpoint["num_classes"]
-        except:
-            num_classes = checkpoint["output_dim"]
-    except KeyError:
-        # Fallback to default values if keys are not found
-        print("Fail to load hyperparameters from checkpoint, using default values.")
-        input_dim = 13
-        hidden_size = 50
-        num_layers = 8
-        num_classes = 2
-
-    assert hidden_size == hidden_layers_size
-
-    print(f"\nModel saved to: {pytorchFile} with parameters:")
-    print(f"Input Dimension: {input_dim}")
-    print(f"Hidden Size: {hidden_size}")
-    print(f"Number of Layers: {num_layers}")
-    print(f"Number of Classes: {num_classes}")
-    print("==============================\n")
-
-    model = FCNet(input_dim, hidden_size=hidden_size,
-                  num_layers=num_layers, num_classes=num_classes)
-    if scaled:
-        input_min= 0
-        input_max =1
-    else:
-        if model_task == "heart_attack":
-            input_min = [29,0,0,94,126,0,0,71,0,0,0,0,0]
-            input_max = [77,1,3,200,594,1,2,202,1,6.2,2,4,3]
-        elif model_task in ['mnist', 'cifar', 'gtsrb']:
-            input_min= 0
-            input_max =255
-        elif model_task == "obesity":
-            input_min = [-1.0,-1.38,-2.62,-2.07,-2.54,-2.63,-2.19,-3.87,-0.14,-1.66,-0.24,-1.16,-1.08,-2.46,-1.98]
-            input_max = [1.0,4.16,2.45,0.49,0.4,1.12,1.71,2.39,7.6,1.63,4.31,2.27,2.15,1.46,1.31]
-        else:
-            input_min = -1000000
-            input_max = 1000000
-    if model_task == "heart_attack" and num_classes == 1:
-        model = FCNetBinary(input_dim, hidden_size=hidden_size,
-                            num_layers=num_layers)
-    else:
-        model = FCNet(input_dim, hidden_size=hidden_size,
-                      num_layers=num_layers, num_classes=num_classes)
-
-    try:
-        model.load_state_dict(checkpoint["model_state_dict"])
-    except:
-        state_dict = torch.load(pytorchFile, map_location=torch.device('cpu'))
-        model.load_state_dict(state_dict)
-
-    # print number of parameters
-    num_params = sum(p.numel() for p in model.parameters())
-    print('number of parameters: ', num_params)
-    model.eval()
-    pytorch2nnet(model=model, nnetFile=nnetFile, input_min=input_min, input_max=input_max)
+    for hidden_size in args.hidden_sizes:
+        for num_layers in args.num_layers:
+            path = f"{models_dir}/{args.task}_{hidden_size}x{num_layers}"
+            pytorch2nnet(load_model(f"{path}.pth"), f"{path}.nnet", input_min=0, input_max=1)
+            print(f"Converted {path}.pth")
