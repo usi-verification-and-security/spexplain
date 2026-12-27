@@ -1,3 +1,9 @@
+import argparse
+import contextlib
+import io
+import os
+from pathlib import Path
+
 import pandas as pd
 import numpy as np
 
@@ -125,22 +131,26 @@ def compare_activations_generic(model, x_orig, x_cf, threshold=0.0):
 
 ########################
 
-########################
-# Hyperparameters
-########################
-model_task = "heart_attack"  # options: "mnist", "cifar", "gtsrb", "heart_attack", "obesity"
-scaled = False
+def compute_activation_changes(pytorchFile, samples_file, activations_changes_file, model_task, scaled):
+    """
+    For each sample in samples_file, compute a PGD counterfactual using the PyTorch model pytorchFile
+    and write the (1-based) indices of neurons whose activation does not change
+    (per hidden layer, each list terminated by 0) into activations_changes_file.
 
-for num_layers in range(10, 11):
-    hidden_layers_size = 200
-    pytorchFile = f"data/models/{model_task}/{model_task}_{hidden_layers_size}x{num_layers}.pth"
-    activations_changes_file = f'data/activation_change/{model_task}/activation_{model_task}_{hidden_layers_size}x{num_layers}.txt'
+    Args:
+        model_task : "mnist", "cifar", "gtsrb", "heart_attack", "obesity" (determines the PGD parameters)
+        scaled     : whether the inputs are scaled to [0,1]
 
-    samples_file = f"data/datasets/{model_task}/{model_task}_s100_scaled.csv"
-    if model_task == "obesity":
-        samples_file = f"data/datasets/{model_task}/{model_task}_s100_norm.csv"
+    The counterfactuals are searched with the cross-entropy loss first. If this fails, which is common if the
+    network is very confident, the margin between the classes is used, with random restarts (same epsilon).
+    Samples without any counterfactual are left out of the file.
 
-
+    Returns the number of samples by how the counterfactual was found:
+        "cross-entropy", "margin", "margin, random start", "none"
+    """
+    os.makedirs(os.path.dirname(activations_changes_file) or ".", exist_ok=True)
+    # The samples are appended below
+    open(activations_changes_file, "w").close()
 
     if model_task in ["heart_attack"]:
         binary_classifier = True
@@ -213,6 +223,7 @@ for num_layers in range(10, 11):
     model.to(device)
     model.eval()
 
+    found = {"cross-entropy": 0, "margin": 0, "margin, random start": 0, "none": 0}
     idx = 0 # sample index
     for row in df.itertuples(index=False):
         idx += 1
@@ -250,6 +261,23 @@ for num_layers in range(10, 11):
                 )
 
         print("Original:", orig_pred.item(), "Counterfactual:", cf_pred.item())
+        method = "cross-entropy"
+        if cf_pred.item() == orig_pred.item():
+            x_cf, cf_pred, restart = pgd_counterfactual_margin(
+                    model,
+                    img_flat,
+                    true_label=orig_pred,
+                    epsilon=0.3 * norm_factor,
+                    step_size=0.01 * norm_factor,
+                    num_steps=40,
+                    # the same bounds as above
+                    clamp_min=clamp_min if binary_classifier else 0.0,
+                    clamp_max=clamp_max if binary_classifier else norm_factor,
+            )
+            method = "margin" if restart == 0 else "margin, random start"
+            print("Counterfactual with the margin loss:", cf_pred.item())
+        found["none" if cf_pred.item() == orig_pred.item() else method] += 1
+
         if cf_pred.item() == orig_pred.item():
             print("********** Failed to generate valid counterfactual. **********")
             continue
@@ -282,3 +310,27 @@ for num_layers in range(10, 11):
 
             # separate samples
             out_f.write("\n")
+
+    return found
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description="Write data/neuron_activations/<task>/<model>.txt for the samples in <task>_s100_scaled.csv, "
+                    "and s100_scaled_<name>/<model>.txt for those in <task>_s100_scaled_<name>.csv. "
+                    "Run it from the root of the repository, with PYTHONPATH=.")
+    parser.add_argument("task", choices=["cifar", "gtsrb", "heart_attack", "mnist", "obesity"])
+    parser.add_argument("models", nargs="*", help="e.g. mnist_50x2; default: all .pth models of the task")
+    args = parser.parse_args()
+
+    models = args.models or sorted(p.stem for p in Path(f"data/models/{args.task}").glob(f"{args.task}_*x*.pth"))
+    datasets = sorted(Path(f"data/datasets/{args.task}").glob(f"{args.task}_s100_scaled*.csv"))
+    for name in models:
+        for dataset in datasets:
+            subset = dataset.stem[len(args.task) + 1:]  # s100_scaled, s100_scaled_long, ...
+            out_dir = Path(f"data/neuron_activations/{args.task}") / ("" if subset == "s100_scaled" else subset)
+            # The outputs for the single samples are not relevant here
+            with contextlib.redirect_stdout(io.StringIO()):
+                found = compute_activation_changes(f"data/models/{args.task}/{name}.pth", dataset,
+                                                   str(out_dir / f"{name}.txt"), args.task, scaled=True)
+            print(f"{name} {subset}:", ", ".join(f"{n} {method}" for method, n in found.items()), flush=True)
