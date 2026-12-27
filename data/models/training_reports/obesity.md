@@ -85,6 +85,7 @@ Learning rate, weight decay and batch size are those of the previous networks. T
 - **Small differences are mostly noise.** The table shows one seed per network and the test set has 423 points, so gaps of 2–4 points between networks mean little.
 - **The deepest networks learn reliably.** Networks with 10, 12 and 14 layers were also trained with two other seeds: none collapsed, with test accuracies of 70–77%.
 - **200x14 has the highest test loss**, although its accuracy is similar to the others.
+- **Many weights are tiny.** 2–10% of the weights of each network are below 1e-6, down to about 1e-43. The likely cause is the weight decay, which had this effect on the image networks. Setting these weights to 0 does not change the predicted class of any of the 2111 points.
 
 ## Files
 
@@ -92,7 +93,7 @@ All networks are in `data/models/obesity`, each in three formats:
 
 | Format | Created with |
 |---|---|
-| `.pth` | `data/scripts/models/Train_Obesity2.py` |
+| `.pth` | `data/scripts/models/train_obesity.py` |
 | `.nnet` | `data/scripts/models/pytorch2nnet.py`; input bounds 0 and 1, no further normalization |
 | `.onnx` | `python_scripts/convert_pth_to_onnx.py`; opset 15, batch size 1 |
 
@@ -109,11 +110,11 @@ From the root of the repository:
 python data/scripts/models/normalize_obesity.py <directory>
 
 # All networks, or only selected ones
-python data/scripts/models/Train_Obesity2.py
-python data/scripts/models/Train_Obesity2.py --hidden-sizes 50 --num-layers 12 14
+python data/scripts/models/train_obesity.py
+python data/scripts/models/train_obesity.py --hidden-sizes 50 --num-layers 12 14
 
-# .nnet of all networks; the task and the sizes are set in the script
-PYTHONPATH=. python data/scripts/models/pytorch2nnet.py
+# .nnet of all networks
+PYTHONPATH=. python data/scripts/models/pytorch2nnet.py obesity
 
 # .onnx of all networks, compared with the .pth on the whole dataset
 python python_scripts/convert_pth_to_onnx.py data/models/obesity --overwrite --verify --dataset data/datasets/obesity/obesity_all.csv --samples 0
