@@ -229,6 +229,16 @@ function to_secs {
     esac
 }
 
+## <file> -> a new temporary file next to it, with the permissions of a new file (mktemp makes it 0600),
+## to be moved over it by `mv -f` when written: rewriting the file in place may leave the tail of its older,
+## longer version (seen on CSCS, whose /users and $SCRATCH are VAST over NFS)
+function new_file_for {
+    local tmp
+    tmp=$(mktemp "$1.XXXXXX") && chmod $(printf %o $(( 0666 & ~0$(umask) ))) "$tmp" || return 1
+    printf "%s" "$tmp"
+}
+export -f new_file_for
+
 ## <name> <dataset file> -> the directory of the results of the dataset, as named by run1.sh:
 ## the dataset without the "<name>_" prefix, e.g. s100_scaled_short
 function dataset_dir {
@@ -809,24 +819,27 @@ function action_collect_stats {
     ## The stats of different directories are independent, so collect them in parallel
     cut -f1,4-6 "$tasks" | parallel --jobs $SLOTS --colsep '\t' collect_one "$tmp_dir/{1}.txt" {2} {3} {4}
 
-    ## Assemble the files in order, each table preceded by its header, e.g. "cifar 50x1 naive"
+    ## Assemble the files in order, each table preceded by its header, e.g. "cifar 50x1 naive",
+    ## each via a new file (see new_file_for)
     local n_ok=0 n_unfinished=0 n_failed=0
     local out_file header ok unfinished failed
-    local -A truncated
+    local -A new_files
     while IFS=$'\t' read -r idx out_file header _; do
-        [[ -n ${truncated[$out_file]} ]] || {
-            : >"$out_file"
-            truncated[$out_file]=1
-        }
+        [[ -n ${new_files[$out_file]} ]] || new_files[$out_file]=$(new_file_for "$out_file") || exit 1
 
-        printf "%s\n" "$header" >>"$out_file"
-        cat "$tmp_dir/$idx.txt" >>"$out_file"
-        printf "\n" >>"$out_file"
+        {
+            printf "%s\n" "$header"
+            cat "$tmp_dir/$idx.txt"
+            printf "\n"
+        } >>"${new_files[$out_file]}"
 
         read -r ok unfinished failed <"$tmp_dir/$idx.txt.status"
         (( n_ok += ok, n_unfinished += unfinished, n_failed += failed ))
         (( $failed )) && printf "FAILED: %s (see %s)\n" "$header" "$out_file" >&2
     done <"$tasks"
+    for out_file in "${!new_files[@]}"; do
+        mv -f "${new_files[$out_file]}" "$out_file" || exit 1
+    done
 
     rm -rf "$tmp_dir"
 
@@ -853,7 +866,7 @@ function action_collect_stats {
 ## The models without the results of run-verix-plus are left out. Prints the written CSVs (only them with -n).
 function write_verix_csvs {
     local output_dir="$1"
-    local width i name timeout_secs dataset n_samples depth vidx experiment results_dir csv rows s par2
+    local width i name timeout_secs dataset n_samples depth vidx experiment results_dir csv tmp rows s par2
     for width in ${WIDTHS[@]}; do
         set_mode_for_width $width || continue
 
@@ -892,10 +905,13 @@ function write_verix_csvs {
             [[ $DRY_RUN == 1 ]] && continue
 
             mkdir -p "$output_dir" || exit 1
+            ## Via a new file (see new_file_for)
+            tmp=$(new_file_for "$csv") || exit 1
             {
                 printf "Algorithm,epsilon,layers,PAR2\n"
                 printf "%s\n" "${rows[@]}"
-            } >"$csv" || exit 1
+            } >"$tmp" || { rm -f "$tmp"; exit 1; }
+            mv -f "$tmp" "$csv" || exit 1
         done
     done
 }
@@ -1098,9 +1114,9 @@ function relaxed_one {
     local opts=()
     (( $outer )) && opts+=(--outer)
     mkdir -p "$(dirname "$cache")" || return 1
-    ## Via a new file, not rewriting the old one in place (whose stale tail may survive, e.g. on Lustre)
+    ## Via a new file (see new_file_for)
     local tmp
-    tmp=$(mktemp "$cache.XXXXXX") && chmod $(printf %o $(( 0666 & ~0$(umask) ))) "$tmp" || return 1
+    tmp=$(new_file_for "$cache") || return 1
     "$PYTHON" "$SCRIPTS_DIR/cav27/lib/relaxed_features.py" "$phi" "$dataset" "${opts[@]}" >"$tmp" || {
         rm -f "$tmp"
         printf "relaxed_features.py failed: %s\n" "$phi" >&2
@@ -1161,8 +1177,8 @@ function action_relaxed_features {
         cnn) csv="$output_dir/table-relaxed_${name}_cnn.csv" ;;
         *)   csv="$output_dir/table-relaxed_$name$width.csv" ;;
         esac
-        ## Via a new file, as the caches
-        tmp=$(mktemp "$csv.XXXXXX") && chmod $(printf %o $(( 0666 & ~0$(umask) ))) "$tmp" || exit 1
+        ## Via a new file (see new_file_for)
+        tmp=$(new_file_for "$csv") || exit 1
         {
             printf "Model Size,Tool,Configuration,Convex,Non-convex,Relaxed [%%],Linf diameter [%%],Inner [%%],Outer [%%]\n"
             awk -F'\t' -v name=$name -v width=$width '$1 == name && $2 == width' "$tasks" |

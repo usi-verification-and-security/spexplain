@@ -82,7 +82,8 @@ def read_task(task):
         return None
     df, task_timeouts = read_stats(input_file, task, cnn=True)
 
-    df.to_csv(output_file, index=False)
+    with new_file(output_file) as tmp:
+        df.to_csv(tmp, index=False)
     print(f"CSV file saved to {output_file}")
 
     # ylim and draw_timeout_lines read the timeouts of the stats
@@ -171,7 +172,8 @@ for group_name, prefixes in model_groups.items():
 
     plt.tight_layout()
     plot_name = os.path.join(output_dir, f'{output_prefix}{plot_case}_{group_name}.pdf')
-    plt.savefig(plot_name, format='pdf', bbox_inches='tight')
+    with new_file(plot_name) as tmp:
+        plt.savefig(tmp, format='pdf', bbox_inches='tight')
     print(f"Saved runtime comparison plot to {plot_name}")
 
 # plt.show()

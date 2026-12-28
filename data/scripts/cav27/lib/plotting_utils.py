@@ -1,7 +1,29 @@
+import contextlib
+import os
 import re
+import tempfile
 
 import numpy as np
 import pandas as pd
+
+
+@contextlib.contextmanager
+def new_file(path):
+    # Writes path via a new file (yields its name) that then replaces it: rewriting the file in place may leave
+    # the tail of its older, longer version (seen on CSCS, whose /users and $SCRATCH are VAST over NFS)
+    directory, name = os.path.split(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=name + '.', dir=directory)
+    os.close(fd)
+    # mkstemp makes it 0600; the permissions of a new file instead
+    umask = os.umask(0)
+    os.umask(umask)
+    os.chmod(tmp, 0o666 & ~umask)
+    try:
+        yield tmp
+    except BaseException:
+        os.remove(tmp)
+        raise
+    os.replace(tmp, path)
 
 # The labels of the Itp algorithms and of the epsilons
 alg_mapping = {

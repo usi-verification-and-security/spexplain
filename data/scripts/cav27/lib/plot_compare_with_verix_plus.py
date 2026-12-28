@@ -197,7 +197,8 @@ for (layout, (tasks, n_rows)), (family, (width, suffix)) in (
 
     plt.tight_layout()
     plot_name = os.path.join(output_dir, f'{output_prefix}PAR-2_ours_vs_verix_plus_{layout}_{family}.pdf')
-    plt.savefig(plot_name, format='pdf', bbox_inches='tight')
+    with new_file(plot_name) as tmp:
+        plt.savefig(tmp, format='pdf', bbox_inches='tight')
     print(f"Saved runtime comparison plot to {plot_name}")
 
 # plt.show()

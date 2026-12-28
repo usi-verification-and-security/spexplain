@@ -72,7 +72,8 @@ for task in tasks:
     df, task_timeouts = read_stats(input_file, task)
 
     # Save the DataFrame to a CSV file
-    df.to_csv(output_file, index=False)
+    with new_file(output_file) as tmp:
+        df.to_csv(tmp, index=False)
     print(f"CSV file saved to {output_file}")
 
     all_data[task] = pd.read_csv(output_file, dtype={'Width': str})
@@ -185,6 +186,7 @@ for (layout, (layout_tasks, grid, figsize)), name in [(l, w) for l in layouts.it
 
     plot_name = os.path.join(output_dir, f'{output_prefix}{plot_case}_{layout}_{name}.pdf')
     # bbox_inches='tight' grows the canvas to fit the legend, however many rows it has
-    plt.savefig(f"{plot_name}", format='pdf', bbox_inches='tight')
+    with new_file(plot_name) as tmp:
+        plt.savefig(tmp, format='pdf', bbox_inches='tight')
     # plt.show()
     print(f"Saved runtime comparison plot to {plot_name}")
