@@ -8,11 +8,17 @@
 ##
 ## Actions:
 ##   run            run the experiments of the mode
-##   run-verix-plus run VeriX-plus on the mode's models and datasets (VERIX_NAMES in modes.sh: all),
+##   run-verix-plus run VeriX-plus on the mode's models and datasets (SOTA_NAMES in modes.sh: all),
 ##                  with the mode's timeouts and the perturbations epsilon 1, 0.25 and 0.05 (EPSILON_PERCENTS),
 ##                  as jobs of the same kind of queue as run (see verix/verix1.sh), configured as the original
 ##                  experiments: the random traversal, Marabou without Gurobi (as in the image docker/tacas27):
 ##                  data/explanations/<name>/<width>x<depth>/<dataset>/verix/eps{100,25,5}.phi.txt
+##   run-cora       as run-verix-plus, for CORA (neuralNetwork/explain, abstract+refine, see cora/cora1.sh):
+##                  the compiled application on the MATLAB Runtime (CORA_BIN, of cora/build.sh, e.g. in the image
+##                  docker/cav27/cora, also on CSCS Eiger, see its README.md), or MATLAB:
+##                  data/explanations/<name>/<width>x<depth>/<dataset>/cora/eps{100,25,5}.phi.txt
+##   run-sota       the jobs of all the other tools (the state of the art, SOTA_TOOLS: run-verix-plus and run-cora)
+##                  in one queue; each tool must be able to run (as for its own action)
 ##   collect-stats  collect the stats of the mode's finished experiments with collect_stats.sh,
 ##                  one file per benchmark (50x and 200x): <STATS_DIR>/<mode>/<name>.txt,
 ##                  and of the CNN models: <STATS_DIR>/<mode>/<name>_cnn.txt;
@@ -23,18 +29,18 @@
 ##                  data/output/cav27/<mode>/fig-*.pdf, with the tables as
 ##                  data/output/cav27/<mode>/fig-5-performance-plots_<name>.csv and
 ##                  data/output/cav27/<mode>/fig-9_CNN_performance-plots_<name>_cnn.csv (run collect-stats first);
-##                  and the comparison with plot_compare_with_verix_plus.py:
-##                  ours and VeriX-plus at every epsilon (ours only without the results of run-verix-plus of the
-##                  mode; with them, also their run times as
-##                  data/output/cav27/<mode>/fig-8_comparison-plots_<name>[200]_verix.csv)
-##   interpret      make the interpretation figures from the mode's explanations, ours next to VeriX-plus per epsilon
-##                  in Figs. 6 and 7, with
+##                  and the comparison with plot_compare_with_sota.py:
+##                  ours, VeriX-plus and CORA at every epsilon (ours only without the results of run-verix-plus and
+##                  run-cora of the mode; with them, also their run times as
+##                  data/output/cav27/<mode>/fig-8_comparison-plots_<name>[200]_{verix,cora}.csv)
+##   interpret      make the interpretation figures from the mode's explanations, ours next to VeriX-plus and CORA
+##                  per epsilon in Figs. 6 and 7, with
 ##                  lib/interpret_norm.sh (Fig. 7, mnist), lib/interpret_diam.sh (Fig. 11, heart_attack and loan),
 ##                  lib/interpret_variants.sh (Fig. 6, heart_attack and loan)
 ##                  and lib/interpret_ucore.sh (Fig. 10, heart_attack):
-##                  data/output/cav27/<mode>/* (after run and run-verix-plus)
+##                  data/output/cav27/<mode>/* (after run, run-verix-plus and run-cora)
 ##   relaxed-features
-##                  the relaxed features of the mode's explanations of run-verix-plus and of ours as in Fig. 8
+##                  the relaxed features of the mode's explanations of run-verix-plus, run-cora and of ours as in Fig. 8
 ##                  (naive/guide-all/fix-all/hybrid, itp_aweak_bstrong), with relaxed_features.py:
 ##                  the features not fixed to the value of the sample, the mean Linf diameter and inner and
 ##                  outer widths of the features within [0,1] (of the largest Linf ball around the sample, of
@@ -96,9 +102,9 @@
 ##   --suffix=<suffix>
 ##             archive: the suffix of the archive (default: none)
 ##   --only-remove-outputs
-##             run, run-verix-plus: do not run the jobs (of FILTER), only remove their files of a previous run, so
-##             that none of its results count until they run again (mainly for runme_distributed.sh --overwrite;
-##             each job also removes its own files when it starts)
+##             run, run-verix-plus, run-cora, run-sota: do not run the jobs (of FILTER), only remove their files of a
+##             previous run, so that none of its results count until they run again (mainly for
+##             runme_distributed.sh --overwrite; each job also removes its own files when it starts)
 ##   -h        display this help and exit
 ##
 ## Env. variables (all optional):
@@ -122,6 +128,16 @@
 ##   VERIX_DIR         run-verix-plus: VeriX-plus (default: ~/VeriX-plus)
 ##   VERIX_ORDER       run-verix-plus: the traversal order of VeriX-plus (default: random,
 ##                     as in the original experiments; e.g. bounds)
+##   CORA_BIN          run-cora: the compiled CORA application, run_cora_explain_dataset.sh (set in its image;
+##                     default: docker/cav27/cora/cora_explain/run_cora_explain_dataset.sh of cora/build.sh
+##                     if it exists; if set empty, MATLAB runs CORA, which is meant for debugging single jobs)
+##   MCR_ROOT          run-cora with CORA_BIN: the MATLAB Runtime (set in its image;
+##                     default: the installation of the matlab in PATH)
+##   CORA_DIR          run-cora: CORA with docker/cav27/cora/cora-explain.patch (required without CORA_BIN)
+##   MATLAB            run-cora without CORA_BIN: MATLAB (default: matlab)
+##                     (see cora/backend)
+##   CORA_PIN          run-cora: if 0, do not pin each job to its own CPU (see cora/cora1.sh)
+##   (run-sota takes the variables of run-verix-plus and run-cora)
 ##   OUTER_FILTER      relaxed-features: regex over '<name>/<width>x<idx>/' (and '<name>/cnn/<id>/') of the models
 ##                     whose non-interval explanations (ours) get the outer widths, by two linear programs per
 ##                     feature, e.g. '^(heart_attack|obesity|loan)/|^mnist/50x[14]/' (default: empty, none)
@@ -164,7 +180,7 @@ export PYTHON
 source "$CAV_DIR/lib/modes.sh"
 source "$CAV_DIR/lib/commit.sh"
 
-ACTIONS=(run collect-stats plot-performance interpret run-verix-plus relaxed-features archive)
+ACTIONS=(run collect-stats plot-performance interpret run-verix-plus run-cora run-sota relaxed-features archive)
 
 ACTION=
 MODE=
@@ -231,7 +247,7 @@ done
     printf "WARNING: --tables-only has no effect on %s\n" "$ACTION" >&2
 [[ -n $ARCHIVE_SUFFIX && $ACTION != archive ]] &&
     printf "WARNING: --suffix has no effect on %s\n" "$ACTION" >&2
-[[ $REMOVE_OUTPUTS == 1 && $ACTION != run && $ACTION != run-verix-plus ]] && {
+[[ $REMOVE_OUTPUTS == 1 && ! $ACTION =~ ^run(-verix-plus|-cora|-sota)?$ ]] && {
     printf "WARNING: --only-remove-outputs has no effect on %s\n" "$ACTION" >&2
     REMOVE_OUTPUTS=
 }
@@ -239,6 +255,18 @@ done
     printf "The suffix must not contain a slash: %s\n" "$ARCHIVE_SUFFIX" >&2
     exit 1
 }
+
+## The other tools (the state of the art), their results in the variant of the tool, with their labels
+## in the figures and tables
+SOTA_TOOLS=(verix cora)
+declare -A SOTA_TOOL_LABELS=([verix]=VeriX+ [cora]=CORA)
+## The tools whose jobs the action runs (none for the actions of ours)
+case $ACTION in
+run-verix-plus) ACTION_TOOLS=(verix) ;;
+run-cora)       ACTION_TOOLS=(cora) ;;
+run-sota)       ACTION_TOOLS=("${SOTA_TOOLS[@]}") ;;
+*)              ACTION_TOOLS=() ;;
+esac
 
 export CPU_PERCENTAGE=${CPU_PERCENTAGE:-80}
 
@@ -281,13 +309,20 @@ function dataset_dir {
     printf "%s" "${dataset#${name}_}"
 }
 
-## <n samples> <timeout per> -> the worst-case seconds of a job of the action, if every explanation times out:
-## spexplain stops each explanation by itself (--time-limit-per), VeriX-plus is killed at the timeout
+## <n samples> <timeout per> [<variant>] -> the worst-case seconds of a job, if every explanation times out:
+## spexplain stops each explanation by itself (--time-limit-per), VeriX-plus is killed at the timeout,
+## CORA (the variant cora) also runs the warm-up (one more explanation) and starts the MATLAB Runtime
+## (see cora/cora1.sh)
 function job_worst_secs {
     local n_samples=$1
     local timeout_secs=$(to_secs $2)
+    local variant=$3
 
-    printf "%d" $(( $n_samples * $timeout_secs ))
+    if [[ $variant == cora ]]; then
+        printf "%d" $(( ($n_samples + 1)*$timeout_secs + 300 ))
+    else
+        printf "%d" $(( $n_samples * $timeout_secs ))
+    fi
 }
 
 ## Prints a job of make_jobs: <worst-case secs> <job id> <timeout per> <model> <dataset> <variant>
@@ -299,21 +334,21 @@ function print_job {
 ## Writes the jobs of the mode to JOBS_TMP, one per line, tab-separated:
 ## <worst-case secs> <job id> <timeout per> <model> <dataset> <variant> <experiment> <strategies>
 ## <samples> <order: benchmark.width.depth.variant>
-## For run-verix-plus, the variant is verix, the experiments are VERIX_EXPERIMENTS
-## and the strategies are their epsilons.
+## For the other tools (ACTION_TOOLS, e.g. of run-verix-plus), the variant is the tool (e.g. verix), the experiments
+## are SOTA_EXPERIMENTS and the strategies are their epsilons.
 ## The longest jobs go first, so that they do not prolong the end of the run.
 function make_jobs {
     local width i name timeout_per dataset n_samples worst_secs
     ## not 'strategies': find_strategies_for_experiment writes through a reference to this name,
     ## and has a local variable of that name itself
-    local model model_id depth vidx variant experiment job_id job_strategies job_timeout_per job_worst_secs
+    local model model_id depth vidx variant experiment job_id job_strategies job_timeout_per job_worst_secs tidx tool
     for width in ${WIDTHS[@]}; do
         set_mode_for_width $width || continue
 
         for i in ${!NAMES[@]}; do
             name=${NAMES[$i]}
             mode_includes_benchmark $name || continue
-            [[ $ACTION == run-verix-plus && " ${VERIX_NAMES[*]} " != *" $name "* ]] && continue
+            (( ${#ACTION_TOOLS[@]} )) && [[ " ${SOTA_NAMES[*]} " != *" $name "* ]] && continue
 
             timeout_per=$(mode_timeout_per $i)
             dataset=$(mode_dataset $name)
@@ -337,17 +372,21 @@ function make_jobs {
                     exit 1
                 }
 
-                [[ $ACTION == run-verix-plus ]] && {
-                    is_excluded $name $width $depth verix && continue
+                (( ${#ACTION_TOOLS[@]} )) && {
+                    for tidx in ${!ACTION_TOOLS[@]}; do
+                        tool=${ACTION_TOOLS[$tidx]}
+                        is_excluded $name $width $depth $tool && continue
 
-                    for vidx in ${!VERIX_EXPERIMENTS[@]}; do
-                        experiment=${VERIX_EXPERIMENTS[$vidx]}
-                        job_id="$name/$model_id/verix/$experiment"
-                        [[ -n $FILTER && ! $job_id =~ $FILTER ]] && continue
+                        job_worst_secs=$(job_worst_secs $n_samples $timeout_per $tool)
+                        for vidx in ${!SOTA_EXPERIMENTS[@]}; do
+                            experiment=${SOTA_EXPERIMENTS[$vidx]}
+                            job_id="$name/$model_id/$tool/$experiment"
+                            [[ -n $FILTER && ! $job_id =~ $FILTER ]] && continue
 
-                        print_job $worst_secs "$job_id" $timeout_per "$model" "$dataset" \
-                            verix $experiment ${VERIX_EPSILONS[$vidx]} $n_samples \
-                            $i $width $depth $vidx
+                            print_job $job_worst_secs "$job_id" $timeout_per "$model" "$dataset" \
+                                $tool $experiment ${SOTA_EPSILONS[$vidx]} $n_samples \
+                                $i $width $depth $(( $tidx*10 + $vidx ))
+                        done
                     done
                     continue
                 }
@@ -378,8 +417,8 @@ function make_jobs {
         done
     done >"$JOBS_TMP.unsorted"
 
-    ## VeriX-plus runs only on the fully connected models
-    [[ $ACTION == run-verix-plus ]] || make_cnn_jobs >>"$JOBS_TMP.unsorted"
+    ## The other tools run only on the fully connected models
+    (( ${#ACTION_TOOLS[@]} )) || make_cnn_jobs >>"$JOBS_TMP.unsorted"
 
     sort -s -t$'\t' -k1,1nr "$JOBS_TMP.unsorted" >"$JOBS_TMP"
 }
@@ -483,11 +522,12 @@ function check_cpus {
 
 printf "Action:      %s\n" "$ACTION"
 printf "Mode:        %s\n" "$MODE"
-if [[ $ACTION == run-verix-plus ]]; then
-    printf "Benchmarks:  %s\n" "${VERIX_NAMES[*]}"
-    printf "Epsilons:    %s\n" "${VERIX_EPSILONS[*]}"
+if (( ${#ACTION_TOOLS[@]} )); then
+    printf "Tools:       %s\n" "$(for tool in ${ACTION_TOOLS[@]}; do printf "%s\n" ${SOTA_TOOL_LABELS[$tool]}; done | paste -sd" ")"
+    printf "Benchmarks:  %s\n" "${SOTA_NAMES[*]}"
+    printf "Epsilons:    %s\n" "${SOTA_EPSILONS[*]}"
     ## The default as in verix/verix1.py
-    printf "Order:       %s\n" "${VERIX_ORDER:-random}"
+    [[ " ${ACTION_TOOLS[*]} " == *" verix "* ]] && printf "Order:       %s\n" "${VERIX_ORDER:-random}"
 else
     printf "Experiments: %s\n" "$EXPERIMENTS_SPEC"
     printf "Variants:    %s\n" "$VARIANTS_SPEC"
@@ -595,7 +635,7 @@ function check_activations {
     return 1
 }
 
-## One job of the run action, or of run-verix-plus (the variant verix, the strategies are the epsilon)
+## One job of the run action, or of the other tools (the variant verix or cora, the strategies are the epsilon)
 function run_job {
     local job_id="$1"
     local timeout_per=$2
@@ -610,6 +650,9 @@ function run_job {
     if [[ $variant == verix ]]; then
         TIMEOUT_PER=$timeout_per \
             "$BASH" "$SCRIPTS_DIR/cav27/verix/verix1.sh" "$model" "$dataset" $strategies $experiment
+    elif [[ $variant == cora ]]; then
+        TIMEOUT_PER=$timeout_per \
+            "$BASH" "$SCRIPTS_DIR/cav27/cora/cora1.sh" "$model" "$dataset" $strategies $experiment
     else
         ## The unsat cores of interpolants (see UCORE_EXPERIMENTS in modes.sh) need OpenSMT
         local options=$OPTIONS
@@ -936,16 +979,20 @@ function action_collect_stats {
 ## plot-performance
 
 ## Plots the stats of collect-stats with plot_fc_stats.py and plot_cnn_stats.py
-## Writes the CSVs of the run times of run-verix-plus of the mode into <output dir>, as produce_csv.py
-## of the original experiments: fig-8_comparison-plots_<name>_verix.csv (50x models) and
-## fig-8_comparison-plots_<name>200_verix.csv (200x), with the columns Algorithm,epsilon,layers,PAR2:
+## Writes the CSVs of the run times of the other tool (run-verix-plus or run-cora) of the mode into <output dir>,
+## as produce_csv.py of the original experiments of VeriX-plus: fig-8_comparison-plots_<name>_<tool>.csv (50x models)
+## and fig-8_comparison-plots_<name>200_<tool>.csv (200x), with the columns Algorithm,epsilon,layers,PAR2:
 ## the average PAR-2 of the samples per epsilon (e.g. 5%) and model depth (layers, from 1).
-## The time of a sample is its time.txt of verix/verix1.py; a sample without it (a timeout or a failure),
-## or with at least the timeout per explanation of the mode, counts as twice the timeout.
-## The algorithm is IR, i.e. the random traversal order, as run-verix-plus.
-## The models without the results of run-verix-plus are left out. Prints the written CSVs (only them with -n).
-function write_verix_csvs {
+## The time of a sample is its time.txt of verix/verix1.py (cora/cora1.sh); a sample without it (a timeout or a
+## failure), or with at least the timeout per explanation of the mode, counts as twice the timeout.
+## The algorithm is IR for verix, i.e. the random traversal order, as run-verix-plus, and CORA for cora.
+## The models without the results of the tool are left out. Prints the written CSVs (only them with -n).
+## USAGE: write_tool_csvs <output dir> <tool: verix or cora>
+function write_tool_csvs {
     local output_dir="$1"
+    local tool=$2
+    local algorithm=IR
+    [[ $tool == cora ]] && algorithm=CORA
     local width i name timeout_secs dataset n_samples depth vidx experiment results_dir csv tmp rows s par2
     for width in ${WIDTHS[@]}; do
         set_mode_for_width $width || continue
@@ -953,7 +1000,7 @@ function write_verix_csvs {
         for i in ${!NAMES[@]}; do
             name=${NAMES[$i]}
             mode_includes_benchmark $name || continue
-            [[ " ${VERIX_NAMES[*]} " == *" $name "* ]] || continue
+            [[ " ${SOTA_NAMES[*]} " == *" $name "* ]] || continue
 
             timeout_secs=$(to_secs $(mode_timeout_per $i))
             dataset=$(mode_dataset $name)
@@ -962,25 +1009,25 @@ function write_verix_csvs {
             n_samples=$(( $(awk 'END { print NR }' "$dataset") - 1 ))
 
             rows=()
-            for vidx in ${!VERIX_EXPERIMENTS[@]}; do
-                experiment=${VERIX_EXPERIMENTS[$vidx]}
+            for vidx in ${!SOTA_EXPERIMENTS[@]}; do
+                experiment=${SOTA_EXPERIMENTS[$vidx]}
                 for depth in $(model_depths $name); do
-                    is_excluded $name $width $depth verix && continue
+                    is_excluded $name $width $depth $tool && continue
 
-                    results_dir="$DATA_DIR/explanations/$name/${width}x$depth/$(dataset_dir $name "$dataset")/verix/$experiment"
+                    results_dir="$DATA_DIR/explanations/$name/${width}x$depth/$(dataset_dir $name "$dataset")/$tool/$experiment"
                     [[ -d $results_dir ]] || continue
 
                     par2=$(for (( s=0; s < $n_samples; ++s )); do
                         if [[ -r $results_dir/$s/time.txt ]]; then cat "$results_dir/$s/time.txt"; else echo -; fi
                     done | awk -v t=$timeout_secs '{ sum += ($1 == "-" || $1 >= t) ? 2*t : $1 } END { printf "%.2f", sum/NR }')
                     ## e.g. eps5 -> 5%
-                    rows+=("IR,${experiment#eps}%,$depth,$par2")
+                    rows+=("$algorithm,${experiment#eps}%,$depth,$par2")
                 done
             done
             (( ${#rows[@]} )) || continue
 
-            ## The prefix as output_prefix of plot_compare_with_verix_plus.py
-            csv="$output_dir/fig-8_comparison-plots_${name}$( (( $width == 50 )) || printf %s $width )_verix.csv"
+            ## The prefix as output_prefix of plot_compare_with_sota.py
+            csv="$output_dir/fig-8_comparison-plots_${name}$( (( $width == 50 )) || printf %s $width )_$tool.csv"
             printf "%s\n" "$csv"
             [[ $DRY_RUN == 1 ]] && continue
 
@@ -1015,18 +1062,20 @@ function action_plot_performance {
         exit 1
     }
 
-    ## The comparison of our results with VeriX-plus, plot_compare_with_verix_plus.py, also without the results of
-    ## run-verix-plus of the mode (then ours only): it reads our stats like plot_fc_stats.py (also their timeouts),
-    ## and the CSVs of VeriX-plus of write_verix_csvs from the output directory.
-    ## It writes output_dir/fig-8_comparison-plots_PAR-2_ours_vs_verix_plus_<layout>_<width>.pdf.
-    local verix_csvs
-    verix_csvs=$(write_verix_csvs "$output_dir") || exit 1
-    if [[ -n $verix_csvs ]]; then
-        printf "VeriX-plus run times%s:\n%s\n\n" "$( [[ $DRY_RUN == 1 ]] && printf " (would write)" )" "$(sed 's/^/  /' <<<"$verix_csvs")"
-    else
-        printf "No results of run-verix-plus of the mode: the comparison with VeriX-plus shows ours only.\n\n"
-    fi
-    plot_scripts+=(plot_compare_with_verix_plus.py)
+    ## The comparison of our results with the other tools, plot_compare_with_sota.py, also without their results
+    ## in the mode (then without them, or ours only): it reads our stats like plot_fc_stats.py (also their timeouts),
+    ## and the CSVs of the tools of write_tool_csvs from the output directory.
+    ## It writes output_dir/fig-8_comparison-plots_PAR-2_ours_vs_sota_<layout>_<width>.pdf.
+    local tool tool_csvs
+    for tool in ${SOTA_TOOLS[@]}; do
+        tool_csvs=$(write_tool_csvs "$output_dir" $tool) || exit 1
+        if [[ -n $tool_csvs ]]; then
+            printf "%s run times%s:\n%s\n\n" ${SOTA_TOOL_LABELS[$tool]} "$( [[ $DRY_RUN == 1 ]] && printf " (would write)" )" "$(sed 's/^/  /' <<<"$tool_csvs")"
+        else
+            printf "No results of %s of the mode: the comparison shows no %s.\n\n" $(tool_action $tool) ${SOTA_TOOL_LABELS[$tool]}
+        fi
+    done
+    plot_scripts+=(plot_compare_with_sota.py)
 
     local script
     [[ $DRY_RUN == 1 ]] && {
@@ -1085,10 +1134,7 @@ function action_interpret {
 ########################################################################
 ## relaxed-features
 
-## The other tools, of run-<tool> (their results in the variant <tool>), with their labels in the tables
-RELAXED_TOOLS=(verix)
-declare -A RELAXED_TOOL_LABELS=([verix]=VeriX+)
-## Ours, as in Fig. 8 (plot_compare_with_verix_plus.py)
+## Ours, as in Fig. 8 (plot_compare_with_sota.py); the other tools are SOTA_TOOLS
 RELAXED_OURS_VARIANTS=(naive guide-all fix-all hybrid)
 RELAXED_OURS_EXPERIMENT=itp_aweak_bstrong
 
@@ -1116,14 +1162,14 @@ function relaxed_tasks {
                 model="$DATA_DIR/models/$name/${name}_$model_id.nnet"
                 dir="$name/$model_id/$(dataset_dir $name "$dataset")"
 
-                for tool in ${RELAXED_TOOLS[@]}; do
-                    for experiment in ${VERIX_EXPERIMENTS[@]}; do
+                for tool in ${SOTA_TOOLS[@]}; do
+                    for experiment in ${SOTA_EXPERIMENTS[@]}; do
                         [[ -n $FILTER && ! $name/$model_id/$tool/$experiment =~ $FILTER ]] && continue
                         phi="$DATA_DIR/explanations/$dir/$tool/$experiment.phi.txt"
                         [[ -s $phi ]] || continue
                         ## e.g. eps5 -> 5%; the interval explanations always get the outer widths
                         printf "%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n" $name $width $depth \
-                            ${RELAXED_TOOL_LABELS[$tool]} ${experiment#eps}% "$phi" "$dataset" "$model" \
+                            ${SOTA_TOOL_LABELS[$tool]} ${experiment#eps}% "$phi" "$dataset" "$model" \
                             "$relaxed_dir/$dir/$tool/$experiment.txt" 0
                     done
                 done
@@ -1253,7 +1299,7 @@ function action_relaxed_features {
     relaxed_tasks >"$tasks"
     local n_tasks=$(wc -l <"$tasks")
     (( $n_tasks )) || {
-        printf "No explanations of run-verix-plus or of ours (as in Fig. 8 and of the CNN models) in the mode.\n" >&2
+        printf "No explanations of run-verix-plus, run-cora or of ours (as in Fig. 8 and of the CNN models) in the mode.\n" >&2
         rm -f "$tasks"
         exit 1
     }
@@ -1390,18 +1436,54 @@ function check_verix {
     return 0
 }
 
-function action_run_verix_plus {
+########################################################################
+## run-cora
+
+## Returns 1 unless CORA can run: the compiled application with the MATLAB Runtime (CORA_BIN),
+## or MATLAB and CORA with cora_explain_dataset.m
+## Sets (and exports, for the jobs) how CORA runs, see cora/backend
+function check_cora {
+    source "$CAV_DIR/cora/backend"
+    set_cora_backend || return 1
+
+    if [[ -n $CORA_BIN ]]; then
+        printf "CORA:        %s\nRuntime:     %s\n\n" "$CORA_BIN" "$MCR_ROOT"
+    else
+        printf "CORA:        %s, by %s\n\n" "$CORA_DIR" "$MATLAB"
+    fi
+    return 0
+}
+
+########################################################################
+## run-verix-plus, run-cora, run-sota
+
+## <tool> -> the action that runs it alone
+function tool_action {
+    case $1 in
+    verix) printf "run-verix-plus" ;;
+    *)     printf "run-%s" $1 ;;
+    esac
+}
+
+## The jobs of the tools of the action (ACTION_TOOLS) in one queue, with the job list and the joblog in the
+## subdirectory of the log directory named after the tool (verix, cora), or sota for run-sota
+function action_run_tools {
     printf "Parallel:    %d jobs at once\n\n" $SLOTS
     check_cpus
 
     print_estimate
 
-    check_verix || {
-        [[ $DRY_RUN == 1 ]] || exit 1
-        printf "VeriX-plus cannot run, see above.\n\n" >&2
-    }
+    local tool
+    for tool in ${ACTION_TOOLS[@]}; do
+        check_$tool || {
+            [[ $DRY_RUN == 1 ]] || exit 1
+            printf "%s cannot run, see above.\n\n" ${SOTA_TOOL_LABELS[$tool]} >&2
+        }
+    done
 
-    run_jobs "${LOG_DIR:-$DATA_DIR/logs/cav27/$MODE}/verix"
+    local log_name=sota
+    (( ${#ACTION_TOOLS[@]} == 1 )) && log_name=${ACTION_TOOLS[0]}
+    run_jobs "${LOG_DIR:-$DATA_DIR/logs/cav27/$MODE}/$log_name"
 }
 
 ## The directories of the results of the mode for action_archive (the dataset ones of the explanations in the
@@ -1426,7 +1508,7 @@ function archive_dataset_dir {
 function archive_commit {
     local log_dir=$DATA_DIR/logs/cav27/$MODE
     local commit
-    commit=$(sed -n '1s/.* COMMIT=\([^ ,]*\).*/\1/p' "$log_dir"/distributed-{run,run-verix-plus}.txt 2>/dev/null | head -n 1)
+    commit=$(sed -n '1s/.* COMMIT=\([^ ,]*\).*/\1/p' "$log_dir"/distributed-{run,run-verix-plus,run-cora,run-sota}.txt 2>/dev/null | head -n 1)
     [[ -z $commit ]] && {
         local f=$(find "$log_dir" -name commit.txt -printf "%T@ %p\n" 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-)
         [[ -n $f ]] && commit=$(head -n 1 "$f")
@@ -1493,7 +1575,7 @@ function action_archive {
 ########################################################################
 
 ## The files of the jobs of a previous run: those of run1.sh, or the results directory and the explanations of
-## verix/verix1.sh
+## verix/verix1.sh (cora/cora1.sh, also its log)
 [[ $REMOVE_OUTPUTS == 1 ]] && {
     n_removed=0
     while IFS=$'\t' read -r _ _ _ model dataset variant experiment _; do
@@ -1502,6 +1584,8 @@ function action_archive {
         dir=$(explanations_dir "$model" "$dataset" $variant)
         if [[ $variant == verix ]]; then
             rm -rf -- "$dir/$experiment" "$dir/$experiment.phi.txt"
+        elif [[ $variant == cora ]]; then
+            rm -rf -- "$dir/$experiment" "$dir/$experiment".{log,phi.txt}
         else
             rm -f -- "$dir/$experiment".{out,err,phi,stats,times,time}.txt
         fi || exit 1
@@ -1523,8 +1607,8 @@ plot-performance)
 interpret)
     action_interpret
     ;;
-run-verix-plus)
-    action_run_verix_plus
+run-verix-plus|run-cora|run-sota)
+    action_run_tools
     ;;
 relaxed-features)
     action_relaxed_features

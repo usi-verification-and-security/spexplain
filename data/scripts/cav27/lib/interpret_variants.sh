@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 ## Fig. 6: slices of the explanations of heart_attack and loan, from the results of the mode, of two kinds per sample
 ## and model: fig-6_ours_*: ours only, all the variants (fix-all, guide-all, naive, hybrid); fig-6_sota_*: fix-all
-## and the other tools, VeriX-plus (of runme.sh run-verix-plus) at every epsilon (EPSILON_PERCENTS in modes.sh)
+## and the other tools, VeriX-plus and CORA (of runme.sh run-verix-plus and run-cora) at every epsilon
+## (EPSILON_PERCENTS in modes.sh)
 ## USAGE: bash lib/interpret_variants.sh [<mode>]   (default: smoke)
 ## The figures go to data/output/cav27/<mode>/
 
@@ -34,9 +35,9 @@ declare -A KIND_VARIANTS=(
 )
 declare -A KIND_TOOLS=(
     [ours]=''
-    [sota]='verix'
+    [sota]='verix cora'
 )
-declare -A TOOL_LABELS=([verix]=VeriX+)
+declare -A TOOL_LABELS=([verix]=VeriX+ [cora]=CORA)
 strategy=itp_aweak_bstrong
 
 ## '<model_base> <sample> <var1> <var2>', the samples are those of the original s100 dataset (from 1);
