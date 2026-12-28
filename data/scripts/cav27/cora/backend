@@ -1,0 +1,58 @@
+## How CORA runs, for runme.sh run-cora and cora/cora1.sh (to be sourced)
+## set_cora_backend sets and exports CORA_BIN and MCR_ROOT (the compiled application), or CORA_DIR and MATLAB
+## (MATLAB itself), and prints a message and returns 1 if CORA cannot run:
+##   CORA_BIN      the compiled application, run_cora_explain_dataset.sh of cora/build.sh
+##                 (default: docker/cav27/cora/cora_explain/run_cora_explain_dataset.sh if it exists;
+##                 set it empty to use MATLAB, which is meant for debugging single jobs, as MATLAB is slow
+##                 to start and many at once may hang in the license checkout)
+##   MCR_ROOT      with CORA_BIN: the MATLAB Runtime, or a MATLAB installation of the same release
+##                 (default: the installation of the matlab in PATH)
+##   CORA_DIR      CORA with docker/cav27/cora/cora-explain.patch, e.g. of cora/build.sh
+##                 (required without CORA_BIN); cora_explain_dataset.m is in cora/
+##   MATLAB        without CORA_BIN: MATLAB (default: matlab)
+
+CORA_SCRIPTS_DIR=${CORA_SCRIPTS_DIR:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")}
+
+function set_cora_backend {
+    [[ -z ${CORA_BIN+set} ]] && {
+        local default_bin="$CORA_SCRIPTS_DIR/../../../../docker/cav27/cora/cora_explain/run_cora_explain_dataset.sh"
+        [[ -x $default_bin ]] && CORA_BIN=$(realpath "$default_bin")
+    }
+
+    if [[ -n $CORA_BIN ]]; then
+        [[ -x $CORA_BIN ]] || {
+            printf "The compiled CORA not found: %s\n" "$CORA_BIN" >&2
+            return 1
+        }
+        [[ -z $MCR_ROOT ]] && command -v matlab >/dev/null && {
+            local matlab_root=$(dirname "$(dirname "$(realpath "$(command -v matlab)")")")
+            [[ -r $matlab_root/VersionInfo.xml ]] && MCR_ROOT=$matlab_root
+        }
+        [[ -d $MCR_ROOT ]] || {
+            printf "The MATLAB Runtime not found (set MCR_ROOT): %s\n" "$MCR_ROOT" >&2
+            return 1
+        }
+        export CORA_BIN MCR_ROOT
+        return 0
+    fi
+
+    MATLAB=${MATLAB:-matlab}
+    [[ -n $CORA_DIR ]] || {
+        printf "Set CORA_BIN (the compiled CORA, see cora/build.sh) or CORA_DIR (CORA, run by MATLAB)\n" >&2
+        return 1
+    }
+    [[ -r $CORA_DIR/nn/@neuralNetwork/explain.m ]] || {
+        printf "CORA not found in %s\n" "$CORA_DIR" >&2
+        return 1
+    }
+    grep -q "'InputBounds'" "$CORA_DIR/nn/@neuralNetwork/explain.m" || {
+        printf "CORA in %s is without docker/cav27/cora/cora-explain.patch\n" "$CORA_DIR" >&2
+        return 1
+    }
+    command -v "$MATLAB" >/dev/null || {
+        printf "MATLAB not found: %s\n" "$MATLAB" >&2
+        return 1
+    }
+    export CORA_BIN CORA_DIR MATLAB
+    return 0
+}

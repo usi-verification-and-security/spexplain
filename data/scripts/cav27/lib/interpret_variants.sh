@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 ## Fig. 6: slices of the naive, guide-all and fix-all explanations of heart_attack and loan,
-## and of VeriX-plus (of runme.sh run-verix-plus), from the results of the mode, one figure per epsilon of VeriX-plus
-## (EPSILON_PERCENTS in modes.sh), each with the same explanations of ours
+## and of the other tools, VeriX-plus and CORA (of runme.sh run-verix-plus and run-cora), from the results of the
+## mode, one figure per epsilon of the tools (EPSILON_PERCENTS in modes.sh), each with the same explanations of ours
 ## USAGE: bash lib/interpret_variants.sh [<mode>]   (default: smoke)
 ## The figures go to data/output/cav27/<mode>/
 
@@ -31,6 +31,8 @@ VARIANTS=(
     guide-all
     naive
 )
+TOOLS=(verix cora)
+declare -A TOOL_LABELS=([verix]=VeriX+ [cora]=CORA)
 strategy=itp_aweak_bstrong
 
 ## '<model_base> <sample> <var1> <var2>', the samples are those of the original s100 dataset (from 1);
@@ -68,11 +70,11 @@ for l in 1 4; do
 
         for percent in ${EPSILON_PERCENTS[@]}; do
             fexps=()
-            ## The epsilon of VeriX-plus in the legend
+            ## The epsilon of the tools in the legend
             labels=()
-            for variant in "${VARIANTS[@]}" verix; do
-                if [[ $variant == verix ]]; then
-                    fexp="$EXPLANATION_DIR/$model_base/${width}x$l/$dataset_base/verix/eps${percent}.phi.txt"
+            for variant in "${VARIANTS[@]}" "${TOOLS[@]}"; do
+                if [[ -v TOOL_LABELS[$variant] ]]; then
+                    fexp="$EXPLANATION_DIR/$model_base/${width}x$l/$dataset_base/$variant/eps${percent}.phi.txt"
                 else
                     fexp="$EXPLANATION_DIR/$model_base/${width}x$l/$dataset_base/$variant/$strategy.phi.txt"
                 fi
@@ -82,8 +84,8 @@ for l in 1 4; do
                 }
                 fexps+=("$fexp")
                 ## Not 100%: it restricts nothing
-                if [[ $variant == verix ]]; then
-                    labels+=("VeriX+$( (( $percent == 100 )) || printf ' (ε=%s%%)' $percent )")
+                if [[ -v TOOL_LABELS[$variant] ]]; then
+                    labels+=("${TOOL_LABELS[$variant]}$( (( $percent == 100 )) || printf ' (ε=%s%%)' $percent )")
                 else
                     labels+=("$variant")
                 fi

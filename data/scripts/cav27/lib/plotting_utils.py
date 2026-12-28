@@ -177,7 +177,7 @@ timeouts = {'heart_attack': 300, 'obesity': 300, 'loan': 300, 'mnist': 600, 'cif
 
 def draw_timeout_lines(ax, task):
     # Horizontal reference line of a PAR-2 plot at the timeout per sample, labeled at the right end. Its color is
-    # not used by any method (plot_colors, verix_color), and it is drawn over the data to stay visible.
+    # not used by any method (plot_colors, tool_colors), and it is drawn over the data to stay visible.
     # Call it after setting the y-limits: a timeout above the shown range is not drawn.
     timeout = timeouts[task.lower().replace(' ', '_').removesuffix('_200')]
     if timeout > ax.get_ylim()[1]:
@@ -197,16 +197,18 @@ def draw_model_names(ax, model_x):
     top.set_xticklabels([m for m, _ in model_x], fontsize=tick_fs - 2, rotation=45, ha='left', rotation_mode='anchor')
 
 
-# Common line format of all plots. Lines are colored by method (plot_colors; VeriX+: verix_color), and their style
-# tells apart the epsilons, the same for ours and VeriX+ (epsilon_linestyles; solid without an epsilon). Markers are
-# hollow and tell apart the Itp algorithms when a plot shows several of them, otherwise the methods.
+# Common line format of all plots. Lines are colored by method (plot_colors; the other tools: tool_colors), and their
+# style tells apart the epsilons, the same for ours and the tools (epsilon_linestyles; solid without an epsilon).
+# Markers are hollow and tell apart the Itp algorithms when a plot shows several of them, otherwise the methods
+# (of the tools: tool_markers).
 line_width = 1.5
 marker_size = 8
 method_markers = {'Direct': 'd', 'Guide-all': '^', 'Fix-all': 'v', 'Hybrid': 'x'}
 itp_markers = {'weaker': 'd', 'weak': '^', 'mid': 'v', 'strong': 'x', 'stronger': 'o'}
 epsilon_linestyles = {'100%': '-', '25%': '--', '5%': ':'}
-verix_color = 'purple'
-verix_marker = 'o'
+# The other tools, by their variant in runme.sh: VeriX+ (verix) and CORA (cora)
+tool_colors = {'verix': 'purple', 'cora': 'saddlebrown'}
+tool_markers = {'verix': 'o', 'cora': 's'}
 
 
 def our_line_style(method, algorithm, several_itps, epsilon=None):
@@ -215,8 +217,8 @@ def our_line_style(method, algorithm, several_itps, epsilon=None):
                 markersize=marker_size, linestyle=epsilon_linestyles.get(epsilon, '-'), linewidth=line_width)
 
 
-def verix_line_style(epsilon):
-    return dict(color=verix_color, marker=verix_marker, markerfacecolor='none', markersize=marker_size,
+def tool_line_style(tool, epsilon):
+    return dict(color=tool_colors[tool], marker=tool_markers[tool], markerfacecolor='none', markersize=marker_size,
                 linestyle=epsilon_linestyles.get(epsilon, '-'), linewidth=line_width)
 
 

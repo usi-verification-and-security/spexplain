@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-## Fig. 7: the norm of the mnist explanations, from the results of the mode: guide-all, fix-all and VeriX-plus
-## per epsilon (EPSILON_PERCENTS in modes.sh)
+## Fig. 7: the norm of the mnist explanations, from the results of the mode: guide-all, fix-all, and VeriX-plus and
+## CORA per epsilon (EPSILON_PERCENTS in modes.sh)
 ## USAGE: bash lib/interpret_norm.sh [<mode>]   (default: smoke)
 ## The figures go to data/output/cav27/<mode>/
 
@@ -39,11 +39,11 @@ for orig_s in 1 7; do
     }
     for l in 1 4; do
         variant_k=0
-        for variant in guide-all fix-all ${EPSILON_PERCENTS[@]/#/verix-eps}; do
+        for variant in guide-all fix-all ${EPSILON_PERCENTS[@]/#/verix-eps} ${EPSILON_PERCENTS[@]/#/cora-eps}; do
             variant_char=$(printf "\\$(printf '%03o' $((97+$variant_k)))\n")
             (( ++variant_k ))
 
-            if [[ $variant =~ ^verix ]]; then
+            if [[ $variant =~ ^(verix|cora)- ]]; then
                 strategy=${variant#*-}
                 variant=${variant%%-*}
             else

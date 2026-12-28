@@ -85,7 +85,7 @@ function mode_includes_benchmark {
     return 0
 }
 
-## The perturbations epsilon [%] of VeriX-plus (in the runs and in all the figures and tables, next to ours, which are
+## The perturbations epsilon [%] of VeriX-plus and CORA (in the runs and in all the figures and tables, next to ours, which are
 ## never restricted to a box around the sample)
 EPSILON_PERCENTS=(100 25 5)
 
@@ -235,16 +235,17 @@ function mode_ucore_timeout_per {
     printf "%s" 20m
 }
 
-## VeriX-plus (runme.sh run-verix-plus) runs on the same models, datasets and timeouts as the engine,
-## the variant 'verix' (as in is_excluded), for the benchmarks that it supports (see verix/verix1.py): all
-VERIX_NAMES=("${NAMES[@]}")
-## The experiments, i.e. data/explanations/<name>/<model>/<dataset>/verix/<experiment>.phi.txt,
+## The other tools (the state of the art: VeriX-plus of runme.sh run-verix-plus, CORA of run-cora) run on the same
+## models, datasets and timeouts as the engine, as the variant of the tool (verix, cora; as in is_excluded),
+## for the benchmarks that they support (see verix/verix1.py and cora/cora1.sh): all
+SOTA_NAMES=("${NAMES[@]}")
+## The experiments, i.e. data/explanations/<name>/<model>/<dataset>/<tool>/<experiment>.phi.txt,
 ## and their perturbations epsilon: EPSILON_PERCENTS
-VERIX_EXPERIMENTS=()
-VERIX_EPSILONS=()
+SOTA_EXPERIMENTS=()
+SOTA_EPSILONS=()
 for _p in ${EPSILON_PERCENTS[@]}; do
-    VERIX_EXPERIMENTS+=(eps$_p)
-    VERIX_EPSILONS+=($(percent_to_fraction $_p))
+    SOTA_EXPERIMENTS+=(eps$_p)
+    SOTA_EPSILONS+=($(percent_to_fraction $_p))
 done
 unset _p
 
