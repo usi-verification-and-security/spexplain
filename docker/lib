@@ -24,7 +24,16 @@ function usage {
 DIR="$1"
 shift
 
-DIRBASE=$(basename "$DIR")
+## The image is named after the directory: its path under docker/ with '/' replaced by '-'
+## (e.g. docker/cav27/cora -> cav27-cora), or its base name if it is not under docker/
+DOCKER_DIR=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+DIRPATH=$(realpath "$DIR" 2>/dev/null)
+if [[ -n $DIRPATH && $DIRPATH == "$DOCKER_DIR"/* ]]; then
+    DIRBASE=${DIRPATH#"$DOCKER_DIR"/}
+    DIRBASE=${DIRBASE//\//-}
+else
+    DIRBASE=$(basename "$DIR")
+fi
 DIRBASE=${DIRBASE%% *}
 
 REPO=spexplain
