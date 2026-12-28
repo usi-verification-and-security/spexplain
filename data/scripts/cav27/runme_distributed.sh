@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 ## The distributed run of runme.sh on a cluster: the jobs of the action and the mode as batches of whole models,
 ## each batch one submission through WRAPPER (one node), all running at the same time.
-## The models are packed into the batches so that they fill the nodes, up to BATCH_TIME_TARGET of NODE_TIME_LIMIT
-## (more only with a model whose worst case alone is over it), and each batch gets the time limit of its
-## worst case (every explanation times out), at most NODE_TIME_LIMIT.
+## The models are packed into the fewest batches that fit them, each up to BATCH_TIME_TARGET of NODE_TIME_LIMIT
+## (more only with a model whose worst case alone is over it) and, with run, NODE_MEM_GB of memory; each batch gets
+## the time limit of its worst case (every explanation times out), at most NODE_TIME_LIMIT.
+## The models are spread evenly: the largest first (by the larger of their shares of the time and the memory
+## of a node), each into the batch where the sum of its time and memory shares stays the lowest.
+## The memory of a batch is the sum of the estimated peaks of its jobs that can run at the same time (the largest
+## ones, as many as slots), estimated from the architectures of their networks, their variants and experiments,
+## and their timeouts per sample by lib/memory_estimates.py (with PYTHON; it reads the CNN models from their
+## manifests).
 ##
 ## USAGE: WRAPPER=<script> ./runme_distributed.sh <action> <mode> [--resume | --resume-failed] [-n] [-h]
 ##
@@ -37,6 +43,9 @@
 ##   TIME_MARGIN       percentage added to the worst case of a batch (default: 25)
 ##   BATCH_TIME_TARGET percentage of NODE_TIME_LIMIT that a batch takes, more only for a model whose worst case
 ##                     alone is over it; lower makes more, shorter batches running at the same time (default: 25)
+##   NODE_MEM_GB       run: the memory of a node that a batch takes, in GB, more only for a model whose estimate
+##                     alone is over it; 0 for no memory bound (default: 220, of a node of 236 GiB)
+##   PYTHON            run: Python for the memory estimates (default: python3)
 ##   FILTER            regex over the job ids: only the models with a matching job (all their jobs run)
 ## The others, e.g. ENV or DEBUG of the wrapper, pass through to the batches; LOG_DIR is not allowed.
 
@@ -113,6 +122,10 @@ export CPU_PERCENTAGE=${CPU_PERCENTAGE:-50}
 NODE_TIME_LIMIT=${NODE_TIME_LIMIT:-24h}
 TIME_MARGIN=${TIME_MARGIN:-25}
 BATCH_TIME_TARGET=${BATCH_TIME_TARGET:-25}
+## The memory estimates are of the explanations of spexplain
+NODE_MEM_GB=${NODE_MEM_GB:-220}
+[[ $ACTION == run ]] || NODE_MEM_GB=0
+PYTHON=${PYTHON:-python3}
 ## The batches compute the same slots (see runme.sh)
 export CPUS=$NPROC
 SLOTS=$(( ($NPROC*$CPU_PERCENTAGE + 50)/100 ))
@@ -133,16 +146,31 @@ TARGET_SECS=$(( $LIMIT_SECS*$BATCH_TIME_TARGET/100 ))
 
 INDEX="$DATA_DIR/logs/cav27/$MODE/distributed-$ACTION.txt"
 
-## <index> -> the batches, without the comments: <batch> <time> <jobs/slots> <worst case> <filter>
+## <index> -> the batches, without the comments: <batch> <time> <jobs/slots> <worst case> [<memory>] <filter>
+## (the memory since the memory bound)
 function read_batches {
     grep -v '^#' "$1"
 }
 
-## Packs the models of the jobs into the batches; stdin: <worst secs> <job id> of all jobs, the selected models
-## in MODELS (one per line); stdout: the index
+## Packs the models of the jobs into the batches; stdin: <worst secs> <job id> ... of all jobs, the selected models
+## in MODELS (one per line), the estimated memory of the jobs in ESTIMATES (<job id> <GB> per line, none without
+## the memory bound); stdout: the index
 function pack {
-    awk -F'\t' -v slots=$SLOTS -v limit=$LIMIT_SECS -v target=$TARGET_SECS -v margin=$TIME_MARGIN -v models_file=<(printf "%s\n" "$MODELS") '
+    awk -F'\t' -v slots=$SLOTS -v limit=$LIMIT_SECS -v target=$TARGET_SECS -v margin=$TIME_MARGIN -v node_mem=$NODE_MEM_GB \
+        -v models_file=<(printf "%s\n" "$MODELS") -v estimates_file=<(printf "%s\n" "$ESTIMATES") '
     function bound(n, sum, max) { return (n <= slots ? max : sum/slots + max) * (1 + margin/100) }
+    ## The memory of batch b with model m (if not ""): the sum of the slots largest estimates of its jobs
+    function mem(b, m,   ms, n_ms, e, n_e, i, j, sum) {
+        n_ms = split(bmodels[b], ms, "|")
+        if (m != "") ms[++n_ms] = m
+        n_e = 0
+        for (i = 1; i <= n_ms; i++)
+            for (j = 1; j <= n[ms[i]]; j++) e[++n_e] = est[ms[i], j]
+        n_e = asort(e)
+        sum = 0
+        for (i = n_e; i >= 1 && i > n_e - slots; i--) sum += e[i]
+        return sum
+    }
     ## Rounded up to 15 minutes, at most the limit
     function time_limit(b) {
         b = int((b + 899)/900)*900
@@ -151,13 +179,17 @@ function pack {
     }
     function hours(s) { return sprintf("%.1fh", s/3600) }
     function time_secs(t,   a) { split(t, a, ":"); return a[1]*3600 + a[2]*60 + a[3] }
-    BEGIN { while ((getline m <models_file) > 0) if (m != "") selected[m] = 1 }
+    BEGIN {
+        while ((getline m <models_file) > 0) if (m != "") selected[m] = 1
+        while ((getline l <estimates_file) > 0) if (split(l, a, "\t") == 2) job_est[a[1]] = a[2]
+    }
     {
         split($2, id, "/")
         m = id[1] "/" id[2]
         if (!(m in selected)) next
         if (!(m in n)) models[++n_models] = m
         n[m]++
+        est[m, n[m]] = (node_mem ? job_est[$2] : 0)
         sum[m] += $1
         if ($1 > max[m]) max[m] = $1
 
@@ -169,38 +201,69 @@ function pack {
         }
     }
     END {
-        ## Decreasing by the longest job, then by the total (insertion sort, a few hundred models)
+        ## The caps of a model: its own worst case and memory, if over the target and the memory of a node
+        for (i = 1; i <= n_models; i++) {
+            m = models[i]
+            own_time[m] = bound(n[m], sum[m], max[m])
+            own_mem[m] = (node_mem ? mem(0, m) : 0)
+            if (node_mem && own_mem[m] > node_mem) over_mem_models = over_mem_models sprintf(" %s (%.0fG)", m, own_mem[m])
+            ## Its share of a node, the larger of the time and the memory ones
+            share[m] = own_time[m]/target
+            if (node_mem && own_mem[m]/node_mem > share[m]) share[m] = own_mem[m]/node_mem
+        }
+        ## Decreasing by the share, then by the total (insertion sort, a few hundred models)
         for (i = 2; i <= n_models; i++) {
             m = models[i]
-            for (j = i - 1; j >= 1 && (max[models[j]] < max[m] || (max[models[j]] == max[m] && sum[models[j]] < sum[m])); j--)
+            for (j = i - 1; j >= 1 && (share[models[j]] < share[m] || (share[models[j]] == share[m] && sum[models[j]] < sum[m])); j--)
                 models[j+1] = models[j]
             models[j+1] = m
         }
 
-        ## First fit: a batch takes a model if its worst case stays within the target, or does not grow
-        n_batches = 0
-        for (i = 1; i <= n_models; i++) {
-            m = models[i]
+        ## The fewest batches that fit the models, each into the batch where the sum of its time and memory shares
+        ## stays the lowest (with the time of the jobs over the slots)
+        for (n_batches = 1; n_batches <= n_models; n_batches++) {
             for (b = 1; b <= n_batches; b++) {
-                old = bound(bn[b], bsum[b], bmax[b])
-                new = bound(bn[b] + n[m], bsum[b] + sum[m], (max[m] > bmax[b] ? max[m] : bmax[b]))
-                if (new <= (old > target ? old : target)) break
+                bn[b] = bsum[b] = bmax[b] = 0
+                bmodels[b] = ""
+                btime_cap[b] = target
+                bmem_cap[b] = node_mem
             }
-            if (b > n_batches) n_batches = b
-            bn[b] += n[m]
-            bsum[b] += sum[m]
-            if (max[m] > bmax[b]) bmax[b] = max[m]
-            bmodels[b] = bmodels[b] (bmodels[b] == "" ? "" : "|") m
+            fits = 1
+            for (i = 1; i <= n_models && fits; i++) {
+                m = models[i]
+                best = 0
+                for (b = 1; b <= n_batches; b++) {
+                    time_cap = (own_time[m] > btime_cap[b] ? own_time[m] : btime_cap[b])
+                    if (bound(bn[b] + n[m], bsum[b] + sum[m], (max[m] > bmax[b] ? max[m] : bmax[b])) > time_cap) continue
+                    cost = (bsum[b] + sum[m])/(slots*target)
+                    if (node_mem) {
+                        mem_cap = (own_mem[m] > bmem_cap[b] ? own_mem[m] : bmem_cap[b])
+                        bmem = mem(b, m)
+                        if (bmem > mem_cap) continue
+                        cost += bmem/node_mem
+                    }
+                    if (!best || cost < best_cost) { best = b; best_cost = cost }
+                }
+                if (!best) { fits = 0; break }
+                b = best
+                if (own_time[m] > btime_cap[b]) btime_cap[b] = own_time[m]
+                if (own_mem[m] > bmem_cap[b]) bmem_cap[b] = own_mem[m]
+                bn[b] += n[m]
+                bsum[b] += sum[m]
+                if (max[m] > bmax[b]) bmax[b] = max[m]
+                bmodels[b] = bmodels[b] (bmodels[b] == "" ? "" : "|") m
+            }
+            if (fits) break
         }
 
-        printf "# runme_distributed.sh %s %s: NPROC=%d CPU_PERCENTAGE=%d (%d slots), NODE_TIME_LIMIT=%s, BATCH_TIME_TARGET=%d%%, TIME_MARGIN=%d%%\n", \
-            action, mode, nproc, cpu_percentage, slots, node_time_limit, batch_time_target, margin
-        printf "# batch\ttime\tjobs/slots\tworst case\tfilter\n"
+        printf "# runme_distributed.sh %s %s: NPROC=%d CPU_PERCENTAGE=%d (%d slots), NODE_TIME_LIMIT=%s, BATCH_TIME_TARGET=%d%%, TIME_MARGIN=%d%%, NODE_MEM_GB=%d\n", \
+            action, mode, nproc, cpu_percentage, slots, node_time_limit, batch_time_target, margin, node_mem
+        printf "# batch\ttime\tjobs/slots\tworst case\tmemory\tfilter\n"
         for (b = 1; b <= n_batches; b++) {
             t = time_limit(bound(bn[b], bsum[b], bmax[b]))
             worst = hours(bound(bn[b], bsum[b], bmax[b]))
             if (bound(bn[b], bsum[b], bmax[b]) > limit) worst = worst ", capped to " t
-            printf "%d\t%s\t%d/%d\t%s\t^(%s)/\n", b, t, bn[b], slots, worst, bmodels[b]
+            printf "%d\t%s\t%d/%d\t%s\t%s\t^(%s)/\n", b, t, bn[b], slots, worst, (node_mem ? sprintf("%.0fG", mem(b, "")) : "-"), bmodels[b]
             node_secs += time_secs(t)
             n_jobs += bn[b]
         }
@@ -213,6 +276,8 @@ function pack {
             n_batches, n_jobs, n_models, node_secs/3600, model_node_secs/3600
         if (over_jobs != "")
             printf "# WARNING: these jobs cannot finish within NODE_TIME_LIMIT if every explanation times out (they are killed with their batch, and --resume restarts them from scratch):%s\n", over_jobs
+        if (over_mem_models != "")
+            printf "# WARNING: the memory of these models alone is over NODE_MEM_GB:%s\n", over_mem_models
         if (n_margin_jobs)
             printf "# WARNING: %d jobs fit NODE_TIME_LIMIT only without TIME_MARGIN (up to %s), of the models:%s\n", \
                 n_margin_jobs, hours(margin_max), margin_list
@@ -251,6 +316,7 @@ if (( $RESUME )); then
     n_failed_total=0
     n_remaining_total=0
     while IFS=$'\t' read -r batch time jobs worst filter; do
+        filter=${filter##*$'\t'}
         state=$(batch_state "$filter") || {
             printf "Batch %d: %s\n" $batch "$(tail -n 1 <<<"$state")" >&2
             exit 1
@@ -273,13 +339,21 @@ else
     ## All jobs of the mode, also those of the selected models that do not match FILTER
     jobs=$(env -u WRAPPER -u FILTER "$RUNME" "$ACTION" "$MODE" -l) || exit $?
 
-    MODELS=$(while IFS=$'\t' read -r _ job_id; do
+    MODELS=$(while IFS=$'\t' read -r _ job_id _; do
         [[ -n $FILTER && ! $job_id =~ $FILTER ]] && continue
         cut -d/ -f1-2 <<<"$job_id"
     done <<<"$jobs" | sort -u)
     [[ -n $MODELS ]] || {
         printf "Nothing to run.\n" >&2
         exit 1
+    }
+
+    ESTIMATES=
+    (( $NODE_MEM_GB )) && {
+        ESTIMATES=$(cut -f2-4 <<<"$jobs" | "$PYTHON" "$CAV_DIR/lib/memory_estimates.py") || {
+            printf "The memory estimates failed (PYTHON: %s); NODE_MEM_GB=0 packs without them\n" "$PYTHON" >&2
+            exit 1
+        }
     }
 
     index=$(pack <<<"$jobs")
@@ -294,6 +368,7 @@ fi
 
 n_failed_submissions=0
 while IFS=$'\t' read -r batch time jobs worst filter; do
+    filter=${filter##*$'\t'}
     (( $RESUME )) && [[ " ${to_submit[*]} " != *" $batch "* ]] && continue
 
     printf "Batch %d (%s, %s jobs): %s\n" $batch $time "$jobs" "$filter"

@@ -125,4 +125,9 @@ options+=(
     --output-times=\"$times_file\"
 )
 
-exec $TIMEOUT_CMD bash -c "{ time ${CMD} \"$MODEL\" \"$DATASET\" \"$STRATEGIES\" ${options[*]} $VAR_OPTIONS $OPTIONS "'"$@"'" >\"$out_file\" 2>\"$err_file\" ; } 2>\"$time_file\"" spexplain "$@"
+## The time file gets the peak memory of the job (maxrss <KB>, by GNU time if any) and its times (real, user, sys);
+## it is truncated first and then appended to, so that the two do not overwrite each other
+peak_mem_cmd=
+[[ -x /usr/bin/time ]] && peak_mem_cmd="/usr/bin/time -a -o \"$time_file\" -f 'maxrss %M KB'"
+
+exec $TIMEOUT_CMD bash -c ": >\"$time_file\"; { time $peak_mem_cmd ${CMD} \"$MODEL\" \"$DATASET\" \"$STRATEGIES\" ${options[*]} $VAR_OPTIONS $OPTIONS "'"$@"'" >\"$out_file\" 2>\"$err_file\" ; } 2>>\"$time_file\"" spexplain "$@"

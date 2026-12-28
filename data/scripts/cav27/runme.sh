@@ -81,7 +81,8 @@
 ##             run: as --resume, but also rerun the failed jobs (from scratch, in the same joblog)
 ##   -n        dry run - only print the jobs and the worst-case estimate; with --resume(-failed), the state of the
 ##             previous run of run: its finished, failed and remaining jobs
-##   -l        only list the jobs with their worst-case seconds, longest first (for runme_distributed.sh)
+##   -l        only list the jobs, longest first: their worst-case seconds, ids, timeouts per sample in seconds
+##             and models, tab-separated (for runme_distributed.sh)
 ##   --tables-only
 ##             relaxed-features: only write the tables from the results already analyzed, without the others
 ##   -h        display this help and exit
@@ -423,7 +424,9 @@ N_JOBS=$(wc -l <"$JOBS_TMP")
 }
 
 [[ $LIST_JOBS == 1 ]] && {
-    cut -f1-2 "$JOBS_TMP"
+    while IFS=$'\t' read -r worst_secs job_id timeout_per model _; do
+        printf "%s\t%s\t%s\t%s\n" $worst_secs "$job_id" $(to_secs $timeout_per) "$model"
+    done <"$JOBS_TMP"
     exit 0
 }
 
