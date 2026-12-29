@@ -440,6 +440,15 @@ fi
 SLOTS=$(( ($CPUS*$CPU_PERCENTAGE + 50)/100 ))
 (( $SLOTS >= 1 )) || SLOTS=1
 
+## Warns if this process may use fewer CPUs (nproc: those of its affinity, e.g. of a Slurm step) than the jobs
+## running at once: they would share them, and every timeout per sample (wall-clock) would come earlier
+function check_cpus {
+    local usable=$(nproc)
+    (( $usable >= $SLOTS )) && return 0
+    printf "WARNING: %d jobs at once, but only %d CPUs usable here (nproc), e.g. a Slurm step with fewer CPUs than the node\n\n" \
+        $SLOTS $usable >&2
+}
+
 printf "Action:      %s\n" "$ACTION"
 printf "Mode:        %s\n" "$MODE"
 if [[ $ACTION == run-verix-plus ]]; then
@@ -603,6 +612,7 @@ export -f run_job
 
 function action_run {
     printf "Parallel:    %d jobs at once (%s%% of %d CPUs)\n\n" $SLOTS $CPU_PERCENTAGE $CPUS
+    check_cpus
 
     print_estimate
     check_activations || exit 1
@@ -1167,6 +1177,7 @@ function action_relaxed_features {
 
     printf "Explanation files: %d (%d to analyze, %d with the outer widths)\nParallel:    %d jobs at once\nTables:      %s\n\n" \
         $n_tasks $n_todo $(awk -F'\t' '$10' "$tasks" | wc -l) $SLOTS "$output_dir/table-relaxed_*"
+    check_cpus
 
     [[ $DRY_RUN == 1 ]] && {
         printf "DRY RUN - the explanation files:\n"
@@ -1267,6 +1278,7 @@ function check_verix {
 
 function action_run_verix_plus {
     printf "Parallel:    %d jobs at once\n\n" $SLOTS
+    check_cpus
 
     print_estimate
 
