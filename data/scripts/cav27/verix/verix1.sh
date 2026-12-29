@@ -54,9 +54,11 @@ gtsrb|cifar) CHANNELS=3 ;;
 esac
 
 RESULTS_DIR="$OUTPUT_DIR/$EXPERIMENT"
+## The files of a previous run of the job are removed rather than rewritten, as in run1.sh: none of the old results
+## stay while the job runs, and the new files are not rewritten in place (on NFS, e.g. on CSCS, that may leave the
+## tail of an older, longer version); also the models for VeriX-plus, made from the .nnet by verix1.py anew in each job
+rm -rf -- "$RESULTS_DIR" "$OUTPUT_DIR/$EXPERIMENT.phi.txt"
 mkdir -p "$RESULTS_DIR" || exit $?
-## The models for VeriX-plus are made from the .nnet by verix1.py, anew in each job
-rm -rf "$RESULTS_DIR/models"
 
 ## The first line is the header
 n_samples=$(( $(awk 'END { print NR }' "$DATASET") - 1 ))
@@ -64,8 +66,6 @@ n_samples=$(( $(awk 'END { print NR }' "$DATASET") - 1 ))
 n_timeouts=0
 n_failed=0
 for (( idx=0; idx < $n_samples; ++idx )); do
-    rm -rf "$RESULTS_DIR/$idx"
-
     $TIMEOUT_PER_CMD "$VERIX_PYTHON" "$VERIX_SCRIPTS_DIR/verix1.py" \
         $NAME "$MODEL" "$DATASET" $idx $EPSILON "$RESULTS_DIR" >"$RESULTS_DIR/$idx.log" 2>&1
     case $? in

@@ -11,7 +11,8 @@
 ## and their timeouts per sample by lib/memory_estimates.py (with PYTHON; it reads the CNN models from their
 ## manifests).
 ##
-## USAGE: WRAPPER=<script> ./runme_distributed.sh <action> <mode> [--resume | --resume-failed] [-n] [-h]
+## USAGE: WRAPPER=<script> ./runme_distributed.sh <action> <mode> [--resume | --resume-failed | --archive[=<suffix>] |
+##            --overwrite] [-n] [-h]
 ##
 ## Actions: run, run-verix-plus (see runme.sh)
 ##
@@ -30,7 +31,14 @@
 ##   --resume-failed
 ##             as --resume, but the batches with failed or remaining jobs, each with --resume-failed
 ##             (the failed jobs are rerun from scratch)
-##   -n        dry run - only print the batches and their time limits;
+##   --archive[=<suffix>]
+##             a fresh run after a previous one of the action (its index exists): first archive the results of
+##             the mode (runme.sh archive, with the suffix: all its actions, e.g. also of run-verix-plus)
+##   --overwrite
+##             a fresh run after a previous one of the action, over its results: the files of the run's jobs are
+##             removed before the submission (runme.sh --only-remove-outputs), those of other jobs and actions stay
+##             (without --archive or --overwrite, a fresh run after a previous one of the action is refused)
+##   -n        dry run - only print the batches and their time limits (and what --archive would rename);
 ##             with --resume(-failed), the finished, failed and remaining jobs of each batch
 ##   -h        display this help and exit
 ##
@@ -54,6 +62,8 @@ CAV_DIR=$(dirname "$SCRIPT")
 DATA_DIR=$(dirname "$(dirname "$CAV_DIR")")
 RUNME="$CAV_DIR/runme.sh"
 
+source "$CAV_DIR/lib/commit.sh"
+
 function usage {
     ## The header comment, up to the first line that is not a '##' comment
     awk 'NR > 1 && !/^##/ { exit } /^##/ { sub(/^## ?/, ""); print }' "$SCRIPT"
@@ -66,6 +76,8 @@ DISTRIBUTED_ACTIONS=(run run-verix-plus)
 ACTION=
 MODE=
 RESUME=0
+ARCHIVE=0
+OVERWRITE=0
 for arg; do
     case $arg in
     --resume)
@@ -73,6 +85,16 @@ for arg; do
         ;;
     --resume-failed)
         RESUME=2
+        ;;
+    --archive)
+        ARCHIVE=1
+        ;;
+    --archive=*)
+        ARCHIVE=1
+        ARCHIVE_SUFFIX=${arg#--archive=}
+        ;;
+    --overwrite)
+        OVERWRITE=1
         ;;
     -n)
         DRY_RUN=1
@@ -101,6 +123,12 @@ done
     printf "Expected an action and a mode.\n\n" >&2
     usage 1 >&2
 }
+
+(( $ARCHIVE && ($RESUME || $OVERWRITE) )) && {
+    printf "Option --archive is for a fresh run, without --resume(-failed) and --overwrite.\n" >&2
+    exit 1
+}
+(( $OVERWRITE && $RESUME )) && printf "WARNING: --overwrite has no effect with --resume(-failed)\n" >&2
 
 [[ " ${DISTRIBUTED_ACTIONS[*]} " == *" $ACTION "* ]] || {
     printf "Unrecognized action: %s (expected one of: %s)\n\n" "$ACTION" "${DISTRIBUTED_ACTIONS[*]}" >&2
@@ -256,8 +284,8 @@ function pack {
             if (fits) break
         }
 
-        printf "# runme_distributed.sh %s %s: NPROC=%d CPU_PERCENTAGE=%d (%d slots), NODE_TIME_LIMIT=%s, BATCH_TIME_TARGET=%d%%, TIME_MARGIN=%d%%, NODE_MEM_GB=%d\n", \
-            action, mode, nproc, cpu_percentage, slots, node_time_limit, batch_time_target, margin, node_mem
+        printf "# runme_distributed.sh %s %s: NPROC=%d CPU_PERCENTAGE=%d (%d slots), NODE_TIME_LIMIT=%s, BATCH_TIME_TARGET=%d%%, TIME_MARGIN=%d%%, NODE_MEM_GB=%d, COMMIT=%s\n", \
+            action, mode, nproc, cpu_percentage, slots, node_time_limit, batch_time_target, margin, node_mem, commit
         printf "# batch\ttime\tjobs/slots\tworst case\tmemory\tfilter\n"
         for (b = 1; b <= n_batches; b++) {
             t = time_limit(bound(bn[b], bsum[b], bmax[b]))
@@ -281,7 +309,7 @@ function pack {
         if (n_margin_jobs)
             printf "# WARNING: %d jobs fit NODE_TIME_LIMIT only without TIME_MARGIN (up to %s), of the models:%s\n", \
                 n_margin_jobs, hours(margin_max), margin_list
-    }' action=$ACTION mode=$MODE nproc=$NPROC cpu_percentage=$CPU_PERCENTAGE node_time_limit=$NODE_TIME_LIMIT batch_time_target=$BATCH_TIME_TARGET -
+    }' action=$ACTION mode=$MODE commit=$(current_commit) nproc=$NPROC cpu_percentage=$CPU_PERCENTAGE node_time_limit=$NODE_TIME_LIMIT batch_time_target=$BATCH_TIME_TARGET -
 }
 
 ## <filter> -> runme.sh --resume -n of the batch, locally
@@ -336,6 +364,14 @@ if (( $RESUME )); then
     [[ $DRY_RUN == 1 ]] && exit 0
     (( ${#to_submit[@]} )) || exit 0
 else
+    ## A previous run of the action: its results are archived, or overwritten only on purpose
+    (( $ARCHIVE || $OVERWRITE )) || [[ ! -e $INDEX ]] || {
+        printf "A previous run of %s %s (%s): --archive[=<suffix>] archives the results of the mode first,\n--overwrite runs over them.\n" \
+            "$ACTION" "$MODE" "$INDEX" >&2
+        [[ $DRY_RUN == 1 ]] || exit 1
+        printf "\n" >&2
+    }
+
     ## All jobs of the mode, also those of the selected models that do not match FILTER
     jobs=$(env -u WRAPPER -u FILTER "$RUNME" "$ACTION" "$MODE" -l) || exit $?
 
@@ -358,6 +394,22 @@ else
 
     index=$(pack <<<"$jobs")
     printf "%s\n\n" "$index"
+
+    (( $ARCHIVE )) && {
+        archive_opts=()
+        [[ -n $ARCHIVE_SUFFIX ]] && archive_opts+=(--suffix="$ARCHIVE_SUFFIX")
+        [[ $DRY_RUN == 1 ]] && archive_opts+=(-n)
+        env -u WRAPPER -u FILTER "$RUNME" archive "$MODE" "${archive_opts[@]}" </dev/null || exit $?
+        printf "\n"
+    }
+    ## Of the selected models: the batches run all their jobs
+    (( $OVERWRITE )) && {
+        remove_opts=()
+        [[ $DRY_RUN == 1 ]] && remove_opts+=(-n)
+        removed=$(env -u WRAPPER FILTER="^($(paste -sd'|' <<<"$MODELS"))/" "$RUNME" "$ACTION" "$MODE" --only-remove-outputs \
+            "${remove_opts[@]}" </dev/null) || exit $?
+        printf "%s\n\n" "$(tail -n 1 <<<"$removed")"
+    }
     [[ $DRY_RUN == 1 ]] && exit 0
 
     mkdir -p "$(dirname "$INDEX")" || exit 1

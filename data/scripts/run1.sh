@@ -126,6 +126,11 @@ options+=(
     --output-times=\"$times_file\"
 )
 
+## The files of a previous run of the job are removed rather than rewritten: the new ones get new inodes (rewriting a
+## file in place may leave the tail of its older, longer version on NFS, e.g. on CSCS), and none of the old results
+## stay while the job runs
+rm -f -- "$out_file" "$err_file" "$phi_file" "$stats_file" "$times_file" "$time_file"
+
 ## The time file gets the peak memory of the job (maxrss <KB>, by GNU time if any) and its times (real, user, sys);
 ## it is truncated first and then appended to, so that the two do not overwrite each other
 peak_mem_cmd=

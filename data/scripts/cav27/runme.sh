@@ -4,7 +4,7 @@
 ## CPU_PERCENTAGE of the CPUs are busy at any time, as with a single run-experiments.sh call.
 ## Within a job, the samples are always processed sequentially.
 ##
-## USAGE: ./runme.sh <action> <mode> [--resume] [-n] [-h]
+## USAGE: ./runme.sh <action> <mode> [--resume] [--suffix=<suffix>] [-n] [-h]
 ##
 ## Actions:
 ##   run            run the experiments of the mode
@@ -47,6 +47,14 @@
 ##                  RELAXED_MAX_CNN_DEPTH;
 ##                  the results per explanation are kept in <STATS_DIR>/<mode>/relaxed/ (until they or
 ##                  relaxed_features.py change)
+##   archive        rename the results of the mode, so that the next run starts afresh (the directories are made
+##                  again): data/output/cav27/<mode>, data/logs/cav27/<mode> and <STATS_DIR>/<mode> to
+##                  <mode>_<archive>, and the dataset directories of the mode in data/explanations (e.g.
+##                  .../s100_scaled_long, s100_scaled in full; of all the tools) to <dataset>_cav27_<archive>, in the
+##                  physical directory of data/explanations (it may be a symlink); <archive> is <n>_<commit>[_<suffix>]:
+##                  <n> one more than of the mode's previous archives (1 if none), the commit of the run (of its
+##                  logs, otherwise the current one, with -dirty for uncommitted changes); nothing if any new
+##                  name exists; only once the jobs of the mode have finished
 ##
 ## To compare the tables of plot-performance of two runs (e.g. of two engines), also per method:
 ##   ./compare_performance.py <new output dir> <old output dir>   # e.g. two data/output/cav27/<mode>/
@@ -85,6 +93,12 @@
 ##             and models, tab-separated (for runme_distributed.sh)
 ##   --tables-only
 ##             relaxed-features: only write the tables from the results already analyzed, without the others
+##   --suffix=<suffix>
+##             archive: the suffix of the archive (default: none)
+##   --only-remove-outputs
+##             run, run-verix-plus: do not run the jobs (of FILTER), only remove their files of a previous run, so
+##             that none of its results count until they run again (mainly for runme_distributed.sh --overwrite;
+##             each job also removes its own files when it starts)
 ##   -h        display this help and exit
 ##
 ## Env. variables (all optional):
@@ -147,8 +161,9 @@ function usage {
 export PYTHON
 
 source "$CAV_DIR/lib/modes.sh"
+source "$CAV_DIR/lib/commit.sh"
 
-ACTIONS=(run collect-stats plot-performance interpret run-verix-plus relaxed-features)
+ACTIONS=(run collect-stats plot-performance interpret run-verix-plus relaxed-features archive)
 
 ACTION=
 MODE=
@@ -169,6 +184,12 @@ for arg; do
         ;;
     --tables-only)
         TABLES_ONLY=1
+        ;;
+    --suffix=*)
+        ARCHIVE_SUFFIX=${arg#--suffix=}
+        ;;
+    --only-remove-outputs)
+        REMOVE_OUTPUTS=1
         ;;
     -h|--help)
         usage 0
@@ -207,6 +228,16 @@ done
 
 [[ $TABLES_ONLY == 1 && $ACTION != relaxed-features ]] &&
     printf "WARNING: --tables-only has no effect on %s\n" "$ACTION" >&2
+[[ -n $ARCHIVE_SUFFIX && $ACTION != archive ]] &&
+    printf "WARNING: --suffix has no effect on %s\n" "$ACTION" >&2
+[[ $REMOVE_OUTPUTS == 1 && $ACTION != run && $ACTION != run-verix-plus ]] && {
+    printf "WARNING: --only-remove-outputs has no effect on %s\n" "$ACTION" >&2
+    REMOVE_OUTPUTS=
+}
+[[ $ARCHIVE_SUFFIX == */* ]] && {
+    printf "The suffix must not contain a slash: %s\n" "$ARCHIVE_SUFFIX" >&2
+    exit 1
+}
 
 export CPU_PERCENTAGE=${CPU_PERCENTAGE:-80}
 
@@ -675,7 +706,6 @@ function print_resume_state {
     return 0
 }
 
-## Runs all jobs in one GNU parallel queue, with the job list and the joblog in <log dir>
 ## <model> <dataset> <variant> -> the directory of the explanations of a job (as set_output_dir_from_model_dataset of
 ## ../lib/run), e.g. data/explanations/mnist/50x1/s100_scaled_long/naive for data/models/mnist/mnist_50x1.nnet
 function explanations_dir {
@@ -687,6 +717,7 @@ function explanations_dir {
     printf "%s/%s" "$dir" "$3"
 }
 
+## Runs all jobs in one GNU parallel queue, with the job list and the joblog in <log dir>
 function run_jobs {
     local log_dir="$1"
     ## Batches by FILTER (e.g. running at the same time on a cluster) each have their own job list and joblog,
@@ -714,6 +745,8 @@ function run_jobs {
         mkdir -p "$(explanations_dir "$model" "$dataset" $variant)" || exit 1
     done < <(cut -f4-6 "$JOBS_TMP" | sort -u)
     [[ -z $LOG_DIR && -n $FILTER ]] && printf "%s\n" "$FILTER" >"$log_dir/filter.txt"
+    ## For the name of the archive (see action_archive)
+    (( $RESUME )) || printf "%s\n" "$(current_commit)" >"$log_dir/commit.txt"
 
     local parallel_opts=(--jobs $SLOTS --line-buffer --colsep '\t' --joblog "$joblog")
 
@@ -1370,7 +1403,111 @@ function action_run_verix_plus {
     run_jobs "${LOG_DIR:-$DATA_DIR/logs/cav27/$MODE}/verix"
 }
 
+## The directories of the results of the mode for action_archive (the dataset ones of the explanations in the
+## physical directory of data/explanations), one per line
+function archive_sources {
+    local d
+    for d in "$DATA_DIR/output/cav27/$MODE" "$DATA_DIR/logs/cav27/$MODE" "${STATS_DIR:-$PWD/stats/cav27}/$MODE"; do
+        [[ -d $d ]] && printf "%s\n" "$d"
+    done
+    local explanations
+    explanations=$(cd "$DATA_DIR/explanations" 2>/dev/null && pwd -P) || return 0
+    find "$explanations" -mindepth 3 -maxdepth 4 -type d -name "$(archive_dataset_dir)" -prune | sort
+}
+
+## The dataset directory of the explanations of the mode, e.g. s100_scaled_long (s100_scaled in full)
+function archive_dataset_dir {
+    dataset_dir ${NAMES[0]} "$(mode_dataset ${NAMES[0]})"
+}
+
+## The commit of the run of the mode: of the index of runme_distributed.sh, or of the logs (commit.txt, the
+## newest), otherwise the current one (with a warning)
+function archive_commit {
+    local log_dir=$DATA_DIR/logs/cav27/$MODE
+    local commit
+    commit=$(sed -n '1s/.* COMMIT=\([^ ,]*\).*/\1/p' "$log_dir"/distributed-{run,run-verix-plus}.txt 2>/dev/null | head -n 1)
+    [[ -z $commit ]] && {
+        local f=$(find "$log_dir" -name commit.txt -printf "%T@ %p\n" 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-)
+        [[ -n $f ]] && commit=$(head -n 1 "$f")
+    }
+    [[ -z $commit ]] && {
+        commit=$(current_commit)
+        printf "WARNING: no commit recorded in %s, the current one: %s\n" "$log_dir" $commit >&2
+    }
+    printf "%s" $commit
+}
+
+## The number of the next archive of the mode: one more than the largest of the previous ones
+function archive_number {
+    local dataset=$(archive_dataset_dir)
+    local explanations
+    explanations=$(cd "$DATA_DIR/explanations" 2>/dev/null && pwd -P)
+    {
+        ls "$DATA_DIR/output/cav27" "$DATA_DIR/logs/cav27" "${STATS_DIR:-$PWD/stats/cav27}" 2>/dev/null |
+            sed -n "s/^${MODE}_\([0-9][0-9]*\)_.*/\1/p"
+        [[ -n $explanations ]] &&
+            find "$explanations" -mindepth 3 -maxdepth 4 -type d -name "${dataset}_cav27_[0-9]*_*" -prune -printf "%f\n" |
+            sed -n "s/^${dataset}_cav27_\([0-9][0-9]*\)_.*/\1/p"
+    } | sort -n | tail -n 1 | awk '{ n = $1 } END { print n + 1 }'
+}
+
+function action_archive {
+    local sources=()
+    mapfile -t sources < <(archive_sources)
+    (( ${#sources[@]} )) || {
+        printf "Nothing to archive of mode %s.\n" "$MODE" >&2
+        exit 1
+    }
+
+    local archive="$(archive_number)_$(archive_commit)${ARCHIVE_SUFFIX:+_$ARCHIVE_SUFFIX}"
+    local d new targets=() conflicts=0
+    for d in "${sources[@]}"; do
+        if [[ $(basename "$d") == $MODE ]]; then
+            new="${d}_$archive"
+        else
+            new="${d}_cav27_$archive"
+        fi
+        targets+=("$new")
+        [[ -e $new ]] && {
+            printf "Already exists: %s\n" "$new" >&2
+            (( ++conflicts ))
+        }
+    done
+    (( $conflicts )) && exit 1
+
+    printf "Archive:     %s (%d directories)%s\n\n" "$archive" ${#sources[@]} "$( [[ $DRY_RUN == 1 ]] && printf ", dry run")"
+    local i failed=0
+    for i in ${!sources[@]}; do
+        printf "%s -> %s\n" "${sources[$i]}" "$(basename "${targets[$i]}")"
+        [[ $DRY_RUN == 1 ]] && continue
+        mv -n -- "${sources[$i]}" "${targets[$i]}" && [[ ! -e ${sources[$i]} ]] || {
+            printf "Failed: %s\n" "${sources[$i]}" >&2
+            (( ++failed ))
+        }
+    done
+    (( $failed )) && exit 1
+    exit 0
+}
+
 ########################################################################
+
+## The files of the jobs of a previous run: those of run1.sh, or the results directory and the explanations of
+## verix/verix1.sh
+[[ $REMOVE_OUTPUTS == 1 ]] && {
+    n_removed=0
+    while IFS=$'\t' read -r _ _ _ model dataset variant experiment _; do
+        (( ++n_removed ))
+        [[ $DRY_RUN == 1 ]] && continue
+        dir=$(explanations_dir "$model" "$dataset" $variant)
+        if [[ $variant == verix ]]; then
+            rm -rf -- "$dir/$experiment" "$dir/$experiment.phi.txt"
+        else
+            rm -f -- "$dir/$experiment".{out,err,phi,stats,times,time}.txt
+        fi || exit 1
+    done <"$JOBS_TMP"
+    printf "%s the files of the previous run of %d jobs\n" "$( [[ $DRY_RUN == 1 ]] && echo Would remove || echo Removed)" $n_removed
+    exit 0
+}
 
 case $ACTION in
 run)
@@ -1390,5 +1527,8 @@ run-verix-plus)
     ;;
 relaxed-features)
     action_relaxed_features
+    ;;
+archive)
+    action_archive
     ;;
 esac
