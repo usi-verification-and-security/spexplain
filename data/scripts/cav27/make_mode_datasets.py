@@ -11,7 +11,10 @@ All maps from the sample indices of the mode datasets to the original indices (b
 are written to data/datasets/mode_sample_maps.csv: benchmark,mode,index,original_index
 
 The neuron activations of the samples (used by the hybrid variant) are indexed by the samples
-of the dataset, so they are renumbered for every mode dataset as well:
+of the dataset, so those of the original dataset, data/neuron_activations/<name>/s100_scaled/
+(or directly data/neuron_activations/<name>/ for the benchmarks not moved yet, loan; to be removed then),
+and those of the CNN models in data/neuron_activations/<name>/cnn/s100_scaled/, are renumbered for every mode
+dataset as well:
 data/neuron_activations/<name>/s100_scaled_<mode>/<name>_<width>x<depth>.txt
 and, for the CNN (ONNX) models of the benchmark:
 data/neuron_activations/<name>/cnn/s100_scaled_<mode>/<id>.txt
@@ -102,6 +105,14 @@ def read_activation_paragraphs(path):
     return blocks
 
 
+def original_activations(activations_dir, pattern):
+    """The activation files of the original dataset matching the pattern: in <activations_dir>/s100_scaled/,
+    or else directly in <activations_dir>, for the benchmarks not moved yet (to be removed then)."""
+    paths = {path.name: path for path in activations_dir.glob(pattern)}
+    paths.update({path.name: path for path in (activations_dir / 's100_scaled').glob(pattern)})
+    return [paths[file] for file in sorted(paths)]
+
+
 def write_renumbered_activations(out_path, blocks, selection):
     lines = []
     for idx, orig in enumerate(selection, start=1):
@@ -117,7 +128,7 @@ def write_mode_activations(name, mode, selection):
     out_dir = ACTIVATIONS_DIR / name / f's100_scaled_{mode}'
     out_dir.mkdir(exist_ok=True)
     n_files = 0
-    for path in sorted((ACTIVATIONS_DIR / name).glob(f'{name}_*x*.txt')):
+    for path in original_activations(ACTIVATIONS_DIR / name, f'{name}_*x*.txt'):
         match = re.fullmatch(rf'{name}_\d+x(\d+)\.txt', path.name)
         if not match:
             continue
@@ -126,7 +137,7 @@ def write_mode_activations(name, mode, selection):
         n_files += 1
 
     cnn_dir = ACTIVATIONS_DIR / name / CNN_MODEL_SET
-    cnn_paths = sorted(cnn_dir.glob('*.txt'))
+    cnn_paths = original_activations(cnn_dir, '*.txt')
     if cnn_paths:
         cnn_out_dir = cnn_dir / f's100_scaled_{mode}'
         cnn_out_dir.mkdir(exist_ok=True)

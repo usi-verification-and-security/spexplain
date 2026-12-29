@@ -494,34 +494,49 @@ function print_estimate {
     }' "$JOBS_TMP"
 }
 
+## <activations dir> <file> -> the neuron activations of the original dataset (<name>_s100_scaled.csv) of a model,
+## in <activations dir>/s100_scaled/ (as those of the smaller datasets in s100_scaled_<mode>/), or else directly
+## in <activations dir>, for the benchmarks not moved yet (loan; to be removed then), as run1.sh
+function original_activations {
+    local file="$1/s100_scaled/$2"
+    [[ -r $file ]] || file="$1/$2"
+    printf "%s" "$file"
+}
+
 ## The neuron activations are indexed by the samples of the dataset, so the smaller datasets
 ## need their own (see run1.sh); without them, run1.sh would use those of the original dataset.
 ## Without any activations of a model, only the variants that take them (e.g. hybrid) need them.
 ## Of the CNN models, it only warns about the missing ones
 function check_activations {
     local missing=() missing_models=()
-    local model dataset variant name activations variant_options
+    local model dataset variant name activations_dir file activations variant_options
     while IFS=$'\t' read -r model dataset variant; do
         [[ $model == *.onnx ]] && {
             name=$(basename "$(dirname "$(dirname "$model")")")
-            activations="$DATA_DIR/neuron_activations/$name/$CNN_MODEL_SET"
-            [[ $(dataset_dir $name "$dataset") == s100_scaled ]] || activations+="/$(dataset_dir $name "$dataset")"
-            activations+="/$(basename "$model" .onnx).txt"
+            activations_dir="$DATA_DIR/neuron_activations/$name/$CNN_MODEL_SET"
+            file=$(basename "$model" .onnx).txt
+            if [[ $(dataset_dir $name "$dataset") == s100_scaled ]]; then
+                activations=$(original_activations "$activations_dir" $file)
+            else
+                activations="$activations_dir/$(dataset_dir $name "$dataset")/$file"
+            fi
             [[ -r $activations ]] || printf "WARNING: neuron activations not found: %s\n" "$activations" >&2
             continue
         }
 
         name=$(basename "$(dirname "$model")")
-        activations="$DATA_DIR/neuron_activations/$name/$(basename "$model" .nnet).txt"
+        activations_dir="$DATA_DIR/neuron_activations/$name"
+        file=$(basename "$model" .nnet).txt
+        activations=$(original_activations "$activations_dir" $file)
         [[ -r $activations ]] || {
             maybe_find_options_for_variant "$variant" variant_options
             ## The variant takes them by an empty placeholder that run1.sh fills
-            [[ $variant_options =~ -sample-neuron-activations=\"\" ]] && missing_models+=("$activations")
+            [[ $variant_options =~ -sample-neuron-activations=\"\" ]] && missing_models+=("$activations_dir/s100_scaled/$file")
             continue
         }
         [[ $(dataset_dir $name "$dataset") == s100_scaled ]] && continue
 
-        activations="$(dirname "$activations")/$(dataset_dir $name "$dataset")/$(basename "$activations")"
+        activations="$activations_dir/$(dataset_dir $name "$dataset")/$file"
         [[ -r $activations ]] || missing+=("$activations")
     done < <(cut -f4,5,6 "$JOBS_TMP" | sort -u)
 
