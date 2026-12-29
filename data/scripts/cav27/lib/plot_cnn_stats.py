@@ -4,7 +4,10 @@
 #   <output_dir>  directory for the CSV tables of the stats and the PDF plots (default: <stats_dir>),
 #                 named performance-plots_<task>_cnn.csv and performance-plots_<plot>.pdf
 # One plot per CNN model family, PAR-2 over the #ReLUs of the models (from data/models/<task>/cnn/manifest.csv).
-# Tasks without a stats file and families without results are left out.
+# With the other tools that run on the CNN models (runme.sh SOTA_CNN_TOOLS: CORA), at every epsilon, from their CSVs
+# in <output_dir> (of runme.sh write_tool_csvs): performance-plots_<task>_cnn_<tool>.csv, with the columns
+# Algorithm, epsilon, model (e.g. NS1), PAR2.
+# Tasks without a stats file (nor results of the tools) and families without results are left out.
 import os
 import re
 import shutil
@@ -74,6 +77,20 @@ def model_prefix(model):
     return re.match(r'^[A-Za-z]+', model).group(0)
 
 
+# The tools: tool -> its name (as plot_compare_with_sota.py), in the order of the legend
+tools = {'verix': 'VeriX+', 'cora': 'CORA'}
+
+
+def read_tool(task, tool):
+    path = os.path.join(output_dir, f'{output_prefix}{task}_cnn_{tool}.csv')
+    if not os.path.exists(path):
+        return None
+    data = pd.read_csv(path)
+    data['PAR2'] = pd.to_numeric(data['PAR2'], errors='coerce')
+    data['_eps_rank'] = data['epsilon'].map({e: i for i, e in enumerate(epsilon_order)})
+    return data if len(data) else None
+
+
 def read_task(task):
     input_file = os.path.join(stats_dir, f'{task}_cnn.txt')
     output_file = os.path.join(output_dir, f'{output_prefix}{task}_cnn.csv')
@@ -99,13 +116,16 @@ def read_task(task):
 
 
 task_data = {task: data for task in tasks if (data := read_task(task)) is not None}
-relu_counts = {task: read_relu_counts(task) for task in task_data}
+tool_data = {task: {tool: data for tool in tools if (data := read_tool(task, tool)) is not None} for task in tasks}
+relu_counts = {task: read_relu_counts(task) for task in tasks if task in task_data or tool_data[task]}
 method_order = [rename_single_methods('naive'), 'Guide-all', 'Fix-all', 'Hybrid']
 rank = {m: i for i, m in enumerate(method_order)}
 
 for group_name, prefixes in model_groups.items():
-    # Only the tasks with results for the models of the group
-    shown_tasks = [t for t in tasks if t in task_data and task_data[t]['Model Size'].map(model_prefix).isin(prefixes).any()]
+    # Only the tasks with results for the models of the group (of ours or of a tool)
+    shown_tasks = [t for t in tasks
+                   if (t in task_data and task_data[t]['Model Size'].map(model_prefix).isin(prefixes).any())
+                   or any(d['model'].map(model_prefix).isin(prefixes).any() for d in tool_data[t].values())]
     if not shown_tasks:
         print(f'Skipping {group_name}: no results')
         continue
@@ -120,7 +140,7 @@ for group_name, prefixes in model_groups.items():
             ax.set_visible(False)
             continue
 
-        data = task_data[task]
+        data = task_data[task] if task in task_data else pd.DataFrame(columns=['Model Size', 'Method', 'Experiment Name'])
         data = data[data['Model Size'].map(model_prefix).isin(prefixes) & data['Experiment Name'].isin(shown_itp)].copy()
 
         # x-axis is the number of ReLU neurons of the model
@@ -137,6 +157,20 @@ for group_name, prefixes in model_groups.items():
             ax.plot(group['x'], group[plot_case], label=rename_method_algorithm(method, algorithm),
                     **our_line_style(method, algorithm, len(shown_itp) > 1))
 
+        # The tools, PAR-2 only (their CSVs have no other columns)
+        model_x = data.drop_duplicates('Model Size')[['Model Size', 'x']].values.tolist()
+        for tool, tdata in tool_data[task].items():
+            if plot_case != 'PAR-2':
+                break
+            tdata = tdata[tdata['model'].map(model_prefix).isin(prefixes)].copy()
+            tdata['x'] = tdata['model'].map(relu_counts[task])
+            tdata = tdata.dropna(subset=['x']).sort_values(by=['_eps_rank', 'x'])
+            for epsilon, group in tdata.groupby('epsilon', sort=False):
+                ax.plot(group['x'], group['PAR2'], label=tools[tool] + epsilon_label_suffix(epsilon),
+                        **tool_line_style(tool, epsilon))
+            model_x += [[m, x] for m, x in tdata.drop_duplicates('model')[['model', 'x']].values.tolist()
+                        if m not in {m0 for m0, _ in model_x}]
+
         ax.spines['top'].set_visible(False)
         ax.spines['right'].set_visible(False)
         ax.set_xlabel(r'\#ReLUs' if use_tex else '#ReLUs', fontsize=label_fs)
@@ -144,7 +178,7 @@ for group_name, prefixes in model_groups.items():
         ax.set_title(f'{rename_task_name(task)}', fontsize=title_fs)
         ax.tick_params(axis='both', which='major', labelsize=tick_fs)
         # Model names once, on a top x-axis at each model's #ReLUs
-        draw_model_names(ax, data.drop_duplicates('Model Size')[['Model Size', 'x']].itertuples(index=False))
+        draw_model_names(ax, [tuple(mx) for mx in model_x])
         if plot_case == 'PAR-2':
             ax.set_ylim(0, ylim(task))
             draw_timeout_lines(ax, task)

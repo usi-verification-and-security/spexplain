@@ -16,7 +16,9 @@
 ##   run-cora       as run-verix-plus, for CORA (neuralNetwork/explain, abstract+refine, see cora/cora1.sh):
 ##                  the compiled application on the MATLAB Runtime (CORA_BIN, of cora/build.sh, e.g. in the image
 ##                  docker/cav27/cora, also on CSCS Eiger, see its README.md), or MATLAB:
-##                  data/explanations/<name>/<width>x<depth>/<dataset>/cora/eps{100,25,5}.phi.txt
+##                  data/explanations/<name>/<width>x<depth>/<dataset>/cora/eps{100,25,5}.phi.txt;
+##                  also on the CNN models of the mode (SOTA_CNN_TOOLS in modes.sh), as for ours:
+##                  data/explanations/<name>/cnn/<id>/<dataset>/cora/eps{100,25,5}.phi.txt
 ##   run-sota       the jobs of all the other tools (the state of the art, SOTA_TOOLS: run-verix-plus and run-cora)
 ##                  in one queue; each tool must be able to run (as for its own action)
 ##   collect-stats  collect the stats of the mode's finished experiments with collect_stats.sh,
@@ -49,8 +51,8 @@
 ##                  as data/output/cav27/<mode>/table-relaxed_<name>[200|_cnn].{csv,tex} (see table_relaxed.py),
 ##                  all of them in data/output/cav27/<mode>/table-relaxed.pdf (if pdflatex, tables_relaxed.tex);
 ##                  the outer widths of the non-interval explanations (ours) only of the models of OUTER_FILTER;
-##                  only the models up to the depth RELAXED_MAX_DEPTH, and the CNN models (ours only) up to
-##                  RELAXED_MAX_CNN_DEPTH;
+##                  only the models up to the depth RELAXED_MAX_DEPTH, and the CNN models (ours and SOTA_CNN_TOOLS:
+##                  CORA) up to RELAXED_MAX_CNN_DEPTH;
 ##                  the results per explanation are kept in <STATS_DIR>/<mode>/relaxed/ (until they or
 ##                  relaxed_features.py change)
 ##   archive        rename the results of the mode, so that the next run starts afresh (the directories are made
@@ -85,6 +87,7 @@
 ##   naive/guide-all/fix-all/hybrid (smoke: no naive),
 ##   itp_aweak_bstrong; the dataset and the timeouts of the mode, as for the .nnet models.
 ##   The results go to data/explanations/<name>/cnn/<id>/<dataset>/<variant>/.
+##   Of the other tools, those of SOTA_CNN_TOOLS (CORA) run on the same CNN models (variant: the tool).
 ## The results go to data/explanations/<name>/<width>x<depth>/<dataset>/<variant>/,
 ## e.g. s100_scaled_short. The smaller datasets, the maps of their samples to the original ones
 ## (data/datasets/mode_sample_maps.csv) and their neuron activations are made by make_mode_datasets.py.
@@ -417,8 +420,7 @@ function make_jobs {
         done
     done >"$JOBS_TMP.unsorted"
 
-    ## The other tools run only on the fully connected models
-    (( ${#ACTION_TOOLS[@]} )) || make_cnn_jobs >>"$JOBS_TMP.unsorted"
+    make_cnn_jobs >>"$JOBS_TMP.unsorted"
 
     sort -s -t$'\t' -k1,1nr "$JOBS_TMP.unsorted" >"$JOBS_TMP"
 }
@@ -430,9 +432,10 @@ function make_cnn_jobs {
     set_cnn_mode
 
     local i name timeout_per dataset n_samples worst_secs
-    local fidx family depth model_id model vidx variant experiment job_id job_strategies
+    local fidx family depth model_id model vidx variant experiment job_id job_strategies tidx tool tool_worst_secs
     for name in ${CNN_NAMES[@]}; do
         mode_includes_benchmark $name || continue
+        (( ${#ACTION_TOOLS[@]} )) && [[ " ${SOTA_NAMES[*]} " != *" $name "* ]] && continue
 
         for i in ${!NAMES[@]}; do
             [[ ${NAMES[$i]} == $name ]] && break
@@ -460,6 +463,27 @@ function make_cnn_jobs {
                 [[ -r $model ]] || {
                     printf "Cannot read the model: %s\n" "$model" >&2
                     exit 1
+                }
+
+                ## The other tools (as in make_jobs), only those that run on the CNN models
+                (( ${#ACTION_TOOLS[@]} )) && {
+                    for tidx in ${!ACTION_TOOLS[@]}; do
+                        tool=${ACTION_TOOLS[$tidx]}
+                        [[ " ${SOTA_CNN_TOOLS[*]} " == *" $tool "* ]] || continue
+                        is_cnn_excluded $name $family $depth $tool && continue
+
+                        tool_worst_secs=$(job_worst_secs $n_samples $timeout_per $tool)
+                        for vidx in ${!SOTA_EXPERIMENTS[@]}; do
+                            experiment=${SOTA_EXPERIMENTS[$vidx]}
+                            job_id="$name/$model_id/$tool/$experiment"
+                            [[ -n $FILTER && ! $job_id =~ $FILTER ]] && continue
+
+                            print_job $tool_worst_secs "$job_id" $timeout_per "$model" "$dataset" \
+                                $tool $experiment ${SOTA_EPSILONS[$vidx]} $n_samples \
+                                $i 0 $(( $fidx*10 + $depth )) $(( $tidx*10 + $vidx ))
+                        done
+                    done
+                    continue
                 }
 
                 for vidx in ${!MODE_CNN_VARIANTS[@]}; do
@@ -986,6 +1010,8 @@ function action_collect_stats {
 ## The time of a sample is its time.txt of verix/verix1.py (cora/cora1.sh); a sample without it (a timeout or a
 ## failure), or with at least the timeout per explanation of the mode, counts as twice the timeout.
 ## The algorithm is IR for verix, i.e. the random traversal order, as run-verix-plus, and CORA for cora.
+## Of a tool of SOTA_CNN_TOOLS, also of the CNN models: fig-9_CNN_performance-plots_<name>_cnn_<tool>.csv, with the
+## columns Algorithm,epsilon,model,PAR2 (model: the id, e.g. NS1; for plot_cnn_stats.py).
 ## The models without the results of the tool are left out. Prints the written CSVs (only them with -n).
 ## USAGE: write_tool_csvs <output dir> <tool: verix or cora>
 function write_tool_csvs {
@@ -993,7 +1019,8 @@ function write_tool_csvs {
     local tool=$2
     local algorithm=IR
     [[ $tool == cora ]] && algorithm=CORA
-    local width i name timeout_secs dataset n_samples depth vidx experiment results_dir csv tmp rows s par2
+    local width i name timeout_secs dataset n_samples depth vidx experiment results_dir csv rows par2
+    local fidx family model_id
     for width in ${WIDTHS[@]}; do
         set_mode_for_width $width || continue
 
@@ -1017,9 +1044,7 @@ function write_tool_csvs {
                     results_dir="$DATA_DIR/explanations/$name/${width}x$depth/$(dataset_dir $name "$dataset")/$tool/$experiment"
                     [[ -d $results_dir ]] || continue
 
-                    par2=$(for (( s=0; s < $n_samples; ++s )); do
-                        if [[ -r $results_dir/$s/time.txt ]]; then cat "$results_dir/$s/time.txt"; else echo -; fi
-                    done | awk -v t=$timeout_secs '{ sum += ($1 == "-" || $1 >= t) ? 2*t : $1 } END { printf "%.2f", sum/NR }')
+                    par2=$(tool_par2 "$results_dir" $n_samples $timeout_secs)
                     ## e.g. eps5 -> 5%
                     rows+=("$algorithm,${experiment#eps}%,$depth,$par2")
                 done
@@ -1027,20 +1052,76 @@ function write_tool_csvs {
             (( ${#rows[@]} )) || continue
 
             ## The prefix as output_prefix of plot_compare_with_sota.py
-            csv="$output_dir/fig-8_comparison-plots_${name}$( (( $width == 50 )) || printf %s $width )_$tool.csv"
-            printf "%s\n" "$csv"
-            [[ $DRY_RUN == 1 ]] && continue
-
-            mkdir -p "$output_dir" || exit 1
-            ## Via a new file (see new_file_for)
-            tmp=$(new_file_for "$csv") || exit 1
-            {
-                printf "Algorithm,epsilon,layers,PAR2\n"
-                printf "%s\n" "${rows[@]}"
-            } >"$tmp" || { rm -f "$tmp"; exit 1; }
-            mv -f "$tmp" "$csv" || exit 1
+            write_tool_csv "$output_dir/fig-8_comparison-plots_${name}$( (( $width == 50 )) || printf %s $width )_$tool.csv" \
+                "Algorithm,epsilon,layers,PAR2" "${rows[@]}"
         done
     done
+
+    [[ " ${SOTA_CNN_TOOLS[*]} " == *" $tool "* ]] || return 0
+    set_cnn_mode
+    for name in ${CNN_NAMES[@]}; do
+        mode_includes_benchmark $name || continue
+        [[ " ${SOTA_NAMES[*]} " == *" $name "* ]] || continue
+
+        for i in ${!NAMES[@]}; do
+            [[ ${NAMES[$i]} == $name ]] && break
+        done
+        timeout_secs=$(to_secs $(mode_timeout_per $i))
+        dataset=$(mode_dataset $name)
+        [[ -r $dataset ]] || continue
+        n_samples=$(( $(awk 'END { print NR }' "$dataset") - 1 ))
+
+        rows=()
+        for experiment in ${SOTA_EXPERIMENTS[@]}; do
+            for fidx in ${!CNN_FAMILIES[@]}; do
+                family=${CNN_FAMILIES[$fidx]}
+                for depth in ${CNN_DEPTHS[@]}; do
+                    is_cnn_excluded $name $family $depth $tool && continue
+                    model_id=$family$depth
+
+                    results_dir="$DATA_DIR/explanations/$name/$CNN_MODEL_SET/$model_id/$(dataset_dir $name "$dataset")/$tool/$experiment"
+                    [[ -d $results_dir ]] || continue
+
+                    par2=$(tool_par2 "$results_dir" $n_samples $timeout_secs)
+                    rows+=("$algorithm,${experiment#eps}%,$model_id,$par2")
+                done
+            done
+        done
+        (( ${#rows[@]} )) || continue
+
+        ## The prefix as output_prefix of plot_cnn_stats.py
+        write_tool_csv "$output_dir/fig-9_CNN_performance-plots_${name}_cnn_$tool.csv" "Algorithm,epsilon,model,PAR2" "${rows[@]}"
+    done
+}
+
+## The average PAR-2 of the samples of the results of a tool (see write_tool_csvs)
+## USAGE: tool_par2 <results dir> <n_samples> <timeout per explanation [s]>
+function tool_par2 {
+    local results_dir="$1"
+    local s
+    for (( s=0; s < $2; ++s )); do
+        if [[ -r $results_dir/$s/time.txt ]]; then cat "$results_dir/$s/time.txt"; else echo -; fi
+    done | awk -v t=$3 '{ sum += ($1 == "-" || $1 >= t) ? 2*t : $1 } END { printf "%.2f", sum/NR }'
+}
+
+## Writes a CSV of write_tool_csvs (prints its name; only that with -n)
+## USAGE: write_tool_csv <csv> <header> <row>...
+function write_tool_csv {
+    local csv="$1"
+    local header="$2"
+    shift 2
+    printf "%s\n" "$csv"
+    [[ $DRY_RUN == 1 ]] && return 0
+
+    mkdir -p "$(dirname "$csv")" || exit 1
+    ## Via a new file (see new_file_for)
+    local tmp
+    tmp=$(new_file_for "$csv") || exit 1
+    {
+        printf "%s\n" "$header"
+        printf "%s\n" "$@"
+    } >"$tmp" || { rm -f "$tmp"; exit 1; }
+    mv -f "$tmp" "$csv" || exit 1
 }
 
 function action_plot_performance {
@@ -1200,6 +1281,19 @@ function relaxed_tasks {
                 model_id=$family$depth
                 model="$DATA_DIR/models/$name/$CNN_MODEL_SET/$model_id.onnx"
                 dir="$name/$CNN_MODEL_SET/$model_id/$(dataset_dir $name "$dataset")"
+
+                ## The tools that also run on the CNN models, as in make_cnn_jobs
+                for tool in ${SOTA_CNN_TOOLS[@]}; do
+                    is_cnn_excluded $name $family $depth $tool && continue
+                    for experiment in ${SOTA_EXPERIMENTS[@]}; do
+                        [[ -n $FILTER && ! $name/$model_id/$tool/$experiment =~ $FILTER ]] && continue
+                        phi="$DATA_DIR/explanations/$dir/$tool/$experiment.phi.txt"
+                        [[ -s $phi ]] || continue
+                        printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n" $name cnn $model_id \
+                            ${SOTA_TOOL_LABELS[$tool]} ${experiment#eps}% "$phi" "$dataset" "$model" \
+                            "$relaxed_dir/$dir/$tool/$experiment.txt" 0
+                    done
+                done
 
                 outer=0
                 [[ -n $outer_filter && $name/$CNN_MODEL_SET/$model_id/ =~ $outer_filter ]] && outer=1
@@ -1445,6 +1539,20 @@ function check_verix {
 function check_cora {
     source "$CAV_DIR/cora/backend"
     set_cora_backend || return 1
+
+    ## The outputs of the CNN models to check the networks of CORA against, by cora/onnx_reference.py; the compiled
+    ## CORA takes their networks imported by cora/build.sh (see cora/cora1.sh)
+    cut -f4 "$JOBS_TMP" | grep -q '\.onnx$' && {
+        python3 -c 'import onnx, numpy' 2>/dev/null || {
+            printf "The CNN models of CORA need the Python packages onnx and numpy (python3), e.g. python3-onnx.\n" >&2
+            return 1
+        }
+        [[ -z $CORA_BIN || -r $(dirname "$CORA_BIN")/networks/sha256sums.txt ]] || {
+            printf "The compiled CORA lacks the imported CNN models (networks/ next to %s): rebuild by cora/build.sh\n" \
+                "$CORA_BIN" >&2
+            return 1
+        }
+    }
 
     if [[ -n $CORA_BIN ]]; then
         printf "CORA:        %s\nRuntime:     %s\n\n" "$CORA_BIN" "$MCR_ROOT"

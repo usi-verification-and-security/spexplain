@@ -239,6 +239,9 @@ function mode_ucore_timeout_per {
 ## models, datasets and timeouts as the engine, as the variant of the tool (verix, cora; as in is_excluded),
 ## for the benchmarks that they support (see verix/verix1.py and cora/cora1.sh): all
 SOTA_NAMES=("${NAMES[@]}")
+## The tools that also run on the CNN models (CNN_* above, is_cnn_excluded with the tool as the variant): CORA
+## (VeriX-plus does not support them here, see verix/verix1.py)
+SOTA_CNN_TOOLS=(cora)
 ## The experiments, i.e. data/explanations/<name>/<model>/<dataset>/<tool>/<experiment>.phi.txt,
 ## and their perturbations epsilon: EPSILON_PERCENTS
 SOTA_EXPERIMENTS=()

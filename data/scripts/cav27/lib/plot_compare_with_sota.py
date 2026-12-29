@@ -73,13 +73,6 @@ ours_itp = ['weak']  # any of 'weaker', 'weak', 'mid', 'strong', 'stronger'
 # original experiments); of CORA, CORA. The legend does not name the algorithm. One line style per epsilon, as of
 # ours (tool_line_style in plotting_utils.py). Tool -> (its name, its algorithm), in the order of the legend.
 tools = {'verix': ('VeriX+', 'IR'), 'cora': ('CORA', 'CORA')}
-epsilon_order = ['100%', '25%', '5%']
-epsilon_keys = {'100%': 'e=1', '25%': 'e=0.25', '5%': 'e=0.05'}
-
-
-def epsilon_label_suffix(epsilon):
-    # The epsilon in the legend, not 100%: it restricts nothing
-    return '' if epsilon == '100%' else ', ' + rename_algorithm(epsilon_keys.get(epsilon, epsilon))
 
 
 def read_ours(task, width):

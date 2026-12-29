@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 ## The explanations of CORA (neuralNetwork/explain, abstract+refine) of all samples of a dataset, with the timeout
 ## TIMEOUT_PER each; the counterpart of verix/verix1.sh for CORA (see runme.sh run-cora).
-## USAGE: ./cora1.sh <model.nnet> <dataset.csv> <epsilon> <experiment>
+## USAGE: ./cora1.sh <model.nnet|model.onnx> <dataset.csv> <epsilon> <experiment>
 ## E.g.:  TIMEOUT_PER=10m ./cora1.sh data/models/mnist/mnist_50x1.nnet data/datasets/mnist/mnist_s100_scaled.csv 1 eps100
-## The explanations go to data/explanations/<name>/<model>/<dataset>/cora/<experiment>.phi.txt,
+## An ONNX model (e.g. the CNN data/models/mnist/cnn/NS1.onnx) is read by CORA itself (neuralNetwork/
+## readONNXNetwork): by MATLAB, or, for the compiled application, which cannot import ONNX, imported by build.sh into
+## networks/<name>/cnn/<id>.mat next to it (the models must be those of the build, by networks/sha256sums.txt).
+## Its outputs on the first sample by the reference implementation of ONNX (onnx_reference.py, which needs the
+## Python packages onnx and numpy) are passed along, and cora_explain_dataset.m checks the network of CORA against
+## them.
+## The explanations go to data/explanations/<name>/<model>/<dataset>/cora/<experiment>.phi.txt (of a CNN:
+## data/explanations/<name>/cnn/<id>/<dataset>/cora/),
 ## and the results of CORA of each sample (as of verix1.py, see to_phi.py) to the directory <experiment>/ next to it,
 ## made by cora_explain_dataset.m (here), all samples in one process: either the application compiled by build.sh
 ## on the MATLAB Runtime (CORA_BIN, as in the image docker/cav27/cora, no license needed), or MATLAB itself
@@ -50,8 +57,9 @@ function to_secs {
     esac
 }
 
-## The benchmark, e.g. mnist
-NAME=$(basename "$(dirname "$MODEL")")
+## The benchmark, e.g. mnist (also of data/models/mnist/cnn/NS1.onnx)
+NAME=${MODEL#*models/}
+NAME=${NAME%%/*}
 ## The shape of its samples [H W C] (the tabular ones are [<features> 1 1], the default),
 ## and the channels of the images (as in verix1.sh)
 case $NAME in
@@ -82,8 +90,36 @@ TIMEOUT_ALL_CMD=
     TIMEOUT_ALL_CMD="timeout --signal=KILL $(( ($n_samples + 1)*2*$TIMEOUT_SECS + 300 ))"
 }
 
-ARGS=("$(realpath "$MODEL")" "$(realpath "$DATASET")" $EPSILON "$(realpath "$RESULTS_DIR")" Timeout $TIMEOUT_SECS Resume true)
+## The network of an ONNX model for the compiled application: imported by build.sh
+MODEL_FILE=$(realpath "$MODEL")
+[[ $MODEL == *.onnx && -n $CORA_BIN ]] && {
+    networks_dir=$(dirname "$CORA_BIN")/networks
+    ## e.g. mnist/cnn/NS1.onnx
+    model_rel=${MODEL#*models/}
+    MODEL_FILE="$networks_dir/${model_rel%.onnx}.mat"
+    [[ -r $MODEL_FILE ]] || {
+        printf "The network of %s not imported by build.sh: %s\n" "$MODEL" "$MODEL_FILE" >&2
+        exit 1
+    }
+    [[ $(sha256sum <"$MODEL" | cut -d' ' -f1) == $(awk -v f="$model_rel" '$2 == f { print $1 }' "$networks_dir/sha256sums.txt" 2>/dev/null) ]] || {
+        printf "%s differs from the model imported by build.sh (see %s): rebuild\n" "$MODEL" "$networks_dir/sha256sums.txt" >&2
+        exit 1
+    }
+}
+
+ARGS=("$MODEL_FILE" "$(realpath "$DATASET")" $EPSILON "$(realpath "$RESULTS_DIR")" Timeout $TIMEOUT_SECS Resume true)
 [[ -n $INPUT_SIZE ]] && ARGS+=(InputSize "$INPUT_SIZE")
+
+## The outputs of an ONNX model on the first sample, for this job only
+CHECK_FILE=
+[[ $MODEL == *.onnx ]] && {
+    CHECK_FILE=$(mktemp --suffix=.json) || exit $?
+    python3 "$CORA_SCRIPTS_DIR/onnx_reference.py" "$MODEL" "$DATASET" >"$CHECK_FILE" || {
+        rm -f "$CHECK_FILE"
+        exit 1
+    }
+    ARGS+=(Check "$CHECK_FILE")
+}
 
 ## The CPUs allowed to this process (e.g. '0-31' or '0-3,8-11'; on Eiger, the allocation) -> one per line
 function allowed_cpus {
@@ -140,6 +176,7 @@ else
         -r "addpath(genpath('$CORA_DIR')); addpath('$CORA_SCRIPTS_DIR'); try, cora_explain_dataset(${MATLAB_ARGS#,}); catch e, disp(getReport(e)); exit(1); end; exit" </dev/null >>"$RESULTS_DIR.log" 2>&1
     status=$?
 fi
+[[ -n $CHECK_FILE ]] && rm -f "$CHECK_FILE"
 (( $status )) && printf "CORA exited with %d on %s, see %s\n" $status "$DATASET" "$RESULTS_DIR.log" >&2
 
 python3 "$SCRIPTS_DIR/cav27/verix/to_phi.py" "$DATASET" $EPSILON "$RESULTS_DIR" $CHANNELS >"$OUTPUT_DIR/$EXPERIMENT.phi.txt" || exit $?

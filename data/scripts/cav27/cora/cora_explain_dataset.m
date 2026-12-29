@@ -8,13 +8,20 @@ function cora_explain_dataset(modelfile, datasetfile, epsilon, resultsDir, varar
 %    cora_explain_dataset(modelfile, datasetfile, epsilon, resultsDir, varargin)
 %
 % Inputs:
-%    modelfile - char, network in the .nnet format
+%    modelfile - char, network in the .nnet format, or in the ONNX format
+%       with the input [1,C,H,W] (e.g. a CNN; read by neuralNetwork/
+%       readONNXNetwork), or a network of CORA in a .mat file (variable nn)
+%       of readONNXNetwork of such a model
 %    datasetfile - char, CSV with a header, the features (scaled to [0,1],
 %       channel after channel for images) and the label in the last column
 %    epsilon - numeric, perturbation radius
 %    resultsDir - char, directory of the results
 %    varargin - name-value pairs
-%       <'InputSize',inputSize> - numeric, [H,W,C] (default: [n,1,1])
+%       <'InputSize',inputSize> - numeric, [H,W,C] (default: [n,1,1]; of an
+%          ONNX model, its input)
+%       <'Check',checkFile> - char, JSON with the outputs of the network on
+%          the first sample (of onnx_reference.py: input, output), to check
+%          the network of CORA against
 %       <'Timeout',timeout> - numeric, timeout per explanation in seconds
 %       <'Method',method> - char, see neuralNetwork/explain
 %       <'FeatOrder',featOrder> - char, see neuralNetwork/explain
@@ -47,6 +54,7 @@ function cora_explain_dataset(modelfile, datasetfile, epsilon, resultsDir, varar
 % Authors:       Tomas Kolarik
 % Written:       03-November-2026
 % Last update:   04-November-2026 (warm-up)
+%                29-December-2026 (ONNX models, by readONNXNetwork)
 % Last revision: ---
 
 % ------------------------------ BEGIN CODE -------------------------------
@@ -67,6 +75,7 @@ p.addParameter('Samples',0:nSamples-1);
 p.addParameter('Resume',false);
 p.addParameter('Verbose',false);
 p.addParameter('WarmUp',true);
+p.addParameter('Check','');
 p.parse(varargin{:});
 opts = p.Results;
 
@@ -90,11 +99,46 @@ if nPixels*inputSize(3) ~= nFeat
 end
 
 % load network
-nn = neuralNetwork.readNNetNetwork(modelfile);
-% readNNetNetwork applies the activation also after the output layer,
-% but the outputs of the networks are the logits
-nn = neuralNetwork(nn.layers(1:end-1));
+fromONNX = ~endsWith(modelfile,'.nnet');
+if endsWith(modelfile,'.onnx')
+    nn = neuralNetwork.readONNXNetwork(modelfile,false,'BCSS');
+elseif endsWith(modelfile,'.mat')
+    nn = getfield(load(modelfile,'nn'),'nn');
+else
+    nn = neuralNetwork.readNNetNetwork(modelfile);
+    % readNNetNetwork applies the activation also after the output layer,
+    % but the outputs of the networks are the logits
+    nn = neuralNetwork(nn.layers(1:end-1));
+end
+% the convolutional and pooling layers become linear layers in the normal
+% form, as explain needs it (abstract+refine)
 nn = nn.getNormalForm();
+if nn.neurons_in ~= nFeat
+    throw(CORAerror('CORA:wrongValue','first',sprintf( ...
+        'the network has %i inputs, but the dataset %i features',nn.neurons_in,nFeat)))
+end
+
+% the inputs of the network: the features of a sample of the dataset are
+% the image channel after channel, row after row, i.e., [W,H,C]
+% column-major, but the input of a network of CORA imported from ONNX is
+% the image [H,W,C] column-major (a .nnet network takes the features as
+% they are); featPerm(i) is the feature of the input i, pixelPerm(i) the
+% pixel of the sample of the pixel i of the input
+H = inputSize(1); W = inputSize(2); C = inputSize(3);
+if fromONNX
+    featPerm = reshape(permute(reshape(1:nFeat,[W H C]),[2 1 3]),[],1);
+    pixelPerm = reshape(permute(reshape(1:nPixels,[W H]),[2 1]),[],1);
+else
+    featPerm = (1:nFeat)';
+    pixelPerm = (1:nPixels)';
+end
+Xnet = X(featPerm,:);
+
+if ~isempty(opts.Check)
+    % of the normal form: the convolutional layers would evaluate by the
+    % Deep Learning Toolbox
+    aux_checkNetwork(nn,jsondecode(fileread(opts.Check)),X(:,1),Xnet(:,1));
+end
 % a binary classifier with one output y (class 1 iff y >= 0, as in SpExplAIn)
 % would be a regression task for explain: use the logits [0; y] instead
 isBinary = nn.neurons_out == 1;
@@ -119,11 +163,11 @@ samples = opts.Samples(~isDone);
 
 if opts.WarmUp && ~isempty(samples)
     % the same explanation as of the first sample, without results
-    x = X(:,samples(1)+1);
+    xnet = Xnet(:,samples(1)+1);
     timerVal = tic;
     try
         nn.reset();
-        aux_explain(nn,x,aux_predict(nn,x,isBinary),epsilon,inputSize,opts);
+        aux_explain(nn,xnet,aux_predict(nn,xnet,isBinary),epsilon,inputSize,opts);
     catch ME
         % reported by the measured explanation of the sample
         fprintf("warm-up failed: %s\n",ME.message);
@@ -139,15 +183,18 @@ for idx = samples
     mkdir(sampleDir);
 
     x = X(:,idx+1);
-    predicted = aux_predict(nn,x,isBinary);
+    xnet = Xnet(:,idx+1);
+    predicted = aux_predict(nn,xnet,isBinary);
 
     nFixed = NaN;
     t = NaN;
     try
         nn.reset();
         timerVal = tic;
-        [idxFreed,timesPerFeat] = aux_explain(nn,x,predicted,epsilon,inputSize,opts);
+        [idxFreed,timesPerFeat] = aux_explain(nn,xnet,predicted,epsilon,inputSize,opts);
         t = toc(timerVal);
+        % the pixels of the sample
+        idxFreed = pixelPerm(idxFreed);
 
         % explain stops early if it would exceed the timeout
         if any(isnan(timesPerFeat)) || t >= opts.Timeout
@@ -182,6 +229,21 @@ end
 
 
 % Auxiliary functions -----------------------------------------------------
+
+function aux_checkNetwork(nn,check,x,xnet)
+    % the outputs on the first sample (x, of the dataset; xnet, the input of
+    % the network) against those of the check (of onnx_reference.py)
+    if norm(check.input(:) - x,Inf) > 1e-6
+        throw(CORAerror('CORA:specialError','the check of the network is not of the first sample'))
+    end
+    y = nn.evaluate(xnet);
+    y0 = check.output(:);
+    if numel(y) ~= numel(y0) || norm(y - y0,Inf) > 1e-4*max(1,norm(y0,Inf))
+        throw(CORAerror('CORA:specialError',sprintf( ...
+            'the network of CORA differs from the ONNX model: outputs %s instead of %s', ...
+            mat2str(y',6),mat2str(y0',6))))
+    end
+end
 
 function predicted = aux_predict(nn,x,isBinary)
     % the prediction of the network, which is explained (the classes are from 1)

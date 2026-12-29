@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 ## Compiles CORA (cora_explain_dataset.m, see build_cora_explain.m) into the application that runme.sh run-cora
-## runs on the MATLAB Runtime, as in the image docker/cav27/cora (see its README.md).
+## runs on the MATLAB Runtime, as in the image docker/cav27/cora (see its README.md). It also imports the CNN models
+## (data/models/<name>/cnn/<id>.onnx) by CORA (neuralNetwork/readONNXNetwork, see import_onnx_networks.m) into
+## <output dir>/networks/<name>/cnn/<id>.mat, as the compiled application cannot import ONNX itself (the importer of
+## the Deep Learning Toolbox needs the libraries of its ONNX support package); networks/sha256sums.txt has the
+## checksums of the imported models, which cora1.sh checks the models of its jobs against (rebuild after changing
+## them).
 ## USAGE: ./build.sh <CORA dir> [<output dir>]
 ## <CORA dir>     CORA of the release CORA_GIT_TAG with docker/cav27/cora/cora-explain.patch (the options
 ##                InputBounds and Plot of neuralNetwork/explain); if it does not exist, it is cloned and patched
@@ -53,6 +58,15 @@ CORA_DIR=$(realpath "$CORA_DIR")
 mkdir -p "$OUT_DIR"
 OUT_DIR=$(realpath "$OUT_DIR")
 
+MODELS_DIR="$ROOT_DIR/data/models"
+NETWORKS_DIR="$OUT_DIR/networks"
+## The networks of a previous build are not kept (e.g. of removed models)
+rm -rf "$NETWORKS_DIR"
+
 ## -batch would start a virtual display (Xvfb)
 "$MATLAB" -nosplash -nodesktop -nojvm \
-    -r "addpath(genpath('$CORA_DIR')); addpath('$CORA_SCRIPTS_DIR'); try, build_cora_explain('$CORA_DIR','$OUT_DIR'); catch e, disp(getReport(e)); exit(1); end; exit" </dev/null
+    -r "addpath(genpath('$CORA_DIR')); addpath('$CORA_SCRIPTS_DIR'); try, build_cora_explain('$CORA_DIR','$OUT_DIR'); import_onnx_networks('$MODELS_DIR','$NETWORKS_DIR'); catch e, disp(getReport(e)); exit(1); end; exit" </dev/null
+
+## The checksums of the imported models, by their paths in data/models
+(cd "$MODELS_DIR" && sha256sum */cnn/*.onnx) >"$NETWORKS_DIR/sha256sums.txt"
+printf "Imported %d CNN models into %s\n" $(wc -l <"$NETWORKS_DIR/sha256sums.txt") "$NETWORKS_DIR"
