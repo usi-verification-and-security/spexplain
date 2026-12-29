@@ -64,7 +64,7 @@
 ##   (ucore_min_itp_aweak_bstrong) of heart_attack 50x1, naive and fix-all, as jobs of the queue,
 ##   with the timeout per explanation 20m
 ##   smoke     dataset <name>_s100_scaled_smoke.csv (the important samples);
-##             50x1-50x6 only, without cifar and gtsrb, guide-all/fix-all/hybrid,
+##             50x1-50x4 only, without cifar and gtsrb, guide-all/fix-all/hybrid,
 ##             itp_aweak_bstrong,
 ##             timeout per explanation 1m (tabular) or 5m (mnist)
 ##   short     as long, but dataset <name>_s100_scaled_short.csv (8 samples, the first 8 of long)
@@ -75,7 +75,7 @@
 ## smoke, short and long leave out the deep models where naive or guide-all mostly times out.
 ## CNN (ONNX) models, as jobs of the same queue, in every mode (see CNN_* in lib/modes.sh):
 ##   mnist, cifar and gtsrb (smoke: mnist only), models/<name>/cnn/{NS,NAB}1-6.onnx
-##   (smoke: up to NS3 and NAB3), and in long and full also {S,AB}1-6.onnx,
+##   (smoke: only NS1 and NAB1), and in long and full also {S,AB}1-6.onnx,
 ##   naive/guide-all/fix-all/hybrid (smoke: no naive),
 ##   itp_aweak_bstrong; the dataset and the timeouts of the mode, as for the .nnet models.
 ##   The results go to data/explanations/<name>/cnn/<id>/<dataset>/<variant>/.
@@ -125,9 +125,10 @@
 ##   OUTER_FILTER      relaxed-features: regex over '<name>/<width>x<idx>/' (and '<name>/cnn/<id>/') of the models
 ##                     whose non-interval explanations (ours) get the outer widths, by two linear programs per
 ##                     feature, e.g. '^(heart_attack|obesity|loan)/|^mnist/50x[14]/' (default: empty, none)
-##   RELAXED_MAX_DEPTH relaxed-features: the largest depth of the models (default: 6)
+##   RELAXED_MAX_DEPTH relaxed-features: the largest depth of the models (default by the mode: full 8, long 6,
+##                     short and smoke 4)
 ##   RELAXED_MAX_CNN_DEPTH
-##                     relaxed-features: the largest depth of the CNN models (default: 2)
+##                     relaxed-features: the largest depth of the CNN models (default by the mode: smoke 1, else 2)
 ##   WRAPPER           if set, submit this script through it (e.g. sbatch.sh) instead of running it;
 ##                     runme_distributed.sh submits a whole mode as batches of whole models that fill the nodes
 
@@ -1097,8 +1098,8 @@ RELAXED_OURS_EXPERIMENT=itp_aweak_bstrong
 function relaxed_tasks {
     local relaxed_dir=${STATS_DIR:-$PWD/stats/cav27}/$MODE/relaxed
     local outer_filter=$OUTER_FILTER
-    local max_depth=${RELAXED_MAX_DEPTH:-6}
-    local max_cnn_depth=${RELAXED_MAX_CNN_DEPTH:-2}
+    local max_depth=${RELAXED_MAX_DEPTH:-$(mode_relaxed_max_depth)}
+    local max_cnn_depth=${RELAXED_MAX_CNN_DEPTH:-$(mode_relaxed_max_cnn_depth)}
     local width i name dataset depth model_id model dir tool experiment variant phi outer
     for width in ${WIDTHS[@]}; do
         set_mode_for_width $width || continue

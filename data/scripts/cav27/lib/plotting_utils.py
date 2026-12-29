@@ -160,7 +160,7 @@ def cnn_family_title(family):
 
 # Only these model depths (number of hidden layers) of the FC model families are plotted
 tabular_depths = [1, 2, 3, 4, 6, 8]
-image_depths = [1, 2, 3, 4, 6, 8, 10, 12, 14]
+image_depths = [1, 2, 4, 8, 12, 18, 24, 30]
 _depths_by_task = {'heart_attack': tabular_depths, 'obesity': tabular_depths, 'loan': tabular_depths,
                    'mnist': image_depths, 'cifar': image_depths, 'gtsrb': image_depths}
 

@@ -15,7 +15,7 @@ NAMES=(heart_attack obesity loan mnist cifar gtsrb)
 ## and the depths, i.e. the hidden layers, the same for both widths
 WIDTHS=(50 200)
 TABULAR_DEPTHS=(1 2 3 4 6 8)
-IMAGE_DEPTHS=(1 2 3 4 6 8 10 12 14)
+IMAGE_DEPTHS=(1 2 4 8 12 18 24 30)
 
 ## <name> -> the depths of its models
 function model_depths {
@@ -54,6 +54,25 @@ function mode_timeout_per {
     short) printf "%s" ${SHORT_TIMEOUT_PERS[$i]} ;;
     *)     printf "%s" ${TIMEOUT_PERS[$i]} ;;
     esac
+}
+
+## The largest depth of the FC models whose explanations relaxed-features analyzes (of runme.sh,
+## RELAXED_MAX_DEPTH overrides it); smoke runs only the models up to 50x4 anyway
+function mode_relaxed_max_depth {
+    case $MODE in
+    full)        printf "%s" 8 ;;
+    long)        printf "%s" 6 ;;
+    short|smoke) printf "%s" 4 ;;
+    esac
+}
+
+## As mode_relaxed_max_depth, of the CNN models (RELAXED_MAX_CNN_DEPTH overrides it)
+function mode_relaxed_max_cnn_depth {
+    if is_smoke_mode; then
+        printf "%s" 1
+    else
+        printf "%s" 2
+    fi
 }
 
 ## Returns 1 if the mode skips the benchmark
@@ -107,8 +126,8 @@ function is_excluded {
     local depth=$3
     local variant=$4
 
-    ## In smoke: only the models up to 50x6
-    is_smoke_mode && (( $depth > 6 )) && return 0
+    ## In smoke: only the models up to 50x4
+    is_smoke_mode && (( $depth > 4 )) && return 0
 
     ## In smoke, short and long: the deep models where the variant mostly times out
     [[ $MODE == full ]] && return 1
@@ -175,8 +194,8 @@ function is_cnn_excluded {
     local depth=$3
     local variant=$4
 
-    ## In smoke: only the models up to NS3 and NAB3
-    is_smoke_mode && (( $depth > 3 )) && return 0
+    ## In smoke: only the models NS1 and NAB1
+    is_smoke_mode && (( $depth > 1 )) && return 0
 
     ## S and AB only in long and full
     [[ $family == S || $family == AB ]] && [[ $MODE != long && $MODE != full ]] && return 0
