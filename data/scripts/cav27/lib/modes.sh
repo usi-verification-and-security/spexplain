@@ -225,6 +225,29 @@ function ucore_experiments {
     return 0
 }
 
+## The interpolation algorithms not in Fig. 6 (fig-6_itp_* of lib/interpret_variants.sh): weaker is mostly not
+## convex (a disjunction), which cannot be shown
+FIG6_EXCLUDED_EXPERIMENTS=(itp_aweaker_bstrong)
+
+## In smoke, besides the experiments of the mode: the other interpolation algorithms (ALL_EXPERIMENTS) of fix-all
+## of heart_attack and loan 50x1, for Fig. 6, but FIG6_EXCLUDED_EXPERIMENTS
+## <name> <width> <depth> <variant> -> the job's other experiments
+function smoke_itp_experiments {
+    local name=$1
+    local width=$2
+    local depth=$3
+    local variant=$4
+
+    is_smoke_mode || return 0
+
+    [[ $name =~ ^(heart_attack|loan)$ && $variant == fix-all ]] && (( $width == 50 && $depth == 1 )) || return 0
+    local experiment
+    for experiment in ${ALL_EXPERIMENTS[@]}; do
+        [[ " ${MODE_EXPERIMENTS[*]} ${FIG6_EXCLUDED_EXPERIMENTS[*]} " == *" $experiment "* ]] || printf "%s " $experiment
+    done
+    return 0
+}
+
 ## Returns 0 if the experiment is one of UCORE_EXPERIMENTS
 function is_ucore_experiment {
     [[ " ${UCORE_EXPERIMENTS[*]} " == *" $1 "* ]]

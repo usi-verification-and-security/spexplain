@@ -73,7 +73,7 @@
 ##   with the timeout per explanation 20m
 ##   smoke     dataset <name>_s100_scaled_smoke.csv (the important samples);
 ##             50x1-50x4 only, without cifar and gtsrb, guide-all/fix-all/hybrid,
-##             itp_aweak_bstrong,
+##             itp_aweak_bstrong (the interpolation algorithms of Fig. 6 of fix-all of heart_attack and loan 50x1),
 ##             timeout per explanation 1m (tabular) or 5m (mnist)
 ##   short     as long, but dataset <name>_s100_scaled_short.csv (8 samples, the first 8 of long)
 ##             and timeouts per explanation 200s (tabular), 300s (mnist), 400s (cifar) and 600s (gtsrb)
@@ -398,7 +398,8 @@ function make_jobs {
                     variant=${MODE_VARIANTS[$vidx]}
                     is_excluded $name $width $depth $variant && continue
 
-                    for experiment in "${MODE_EXPERIMENTS[@]}" $(ucore_experiments $name $width $depth $variant); do
+                    for experiment in "${MODE_EXPERIMENTS[@]}" $(ucore_experiments $name $width $depth $variant) \
+                        $(smoke_itp_experiments $name $width $depth $variant); do
                         job_id="$name/$model_id/$variant/$experiment"
                         [[ -n $FILTER && ! $job_id =~ $FILTER ]] && continue
 
