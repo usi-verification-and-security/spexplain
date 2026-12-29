@@ -316,8 +316,9 @@ def compute_activation_changes(pytorchFile, samples_file, activations_changes_fi
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Write data/neuron_activations/<task>/<model>.txt for the samples in <task>_s100_scaled.csv, "
-                    "and s100_scaled_<name>/<model>.txt for those in <task>_s100_scaled_<name>.csv. "
+        description="Write data/neuron_activations/<task>/s100_scaled/<model>.txt for the samples in "
+                    "<task>_s100_scaled.csv, and s100_scaled_<name>/<model>.txt for those in "
+                    "<task>_s100_scaled_<name>.csv. "
                     "Run it from the root of the repository, with PYTHONPATH=.")
     parser.add_argument("task", choices=["cifar", "gtsrb", "heart_attack", "mnist", "obesity"])
     parser.add_argument("models", nargs="*", help="e.g. mnist_50x2; default: all .pth models of the task")
@@ -328,7 +329,7 @@ if __name__ == "__main__":
     for name in models:
         for dataset in datasets:
             subset = dataset.stem[len(args.task) + 1:]  # s100_scaled, s100_scaled_long, ...
-            out_dir = Path(f"data/neuron_activations/{args.task}") / ("" if subset == "s100_scaled" else subset)
+            out_dir = Path(f"data/neuron_activations/{args.task}") / subset
             # The outputs for the single samples are not relevant here
             with contextlib.redirect_stdout(io.StringIO()):
                 found = compute_activation_changes(f"data/models/{args.task}/{name}.pth", dataset,
