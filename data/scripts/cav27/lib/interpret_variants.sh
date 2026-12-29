@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-## Fig. 6: slices of the naive, guide-all and fix-all explanations of heart_attack and loan,
-## and of VeriX-plus (of runme.sh run-verix-plus), from the results of the mode, one figure per epsilon of VeriX-plus
-## (EPSILON_PERCENTS in modes.sh), each with the same explanations of ours
+## Fig. 6: slices of the explanations of heart_attack and loan, from the results of the mode, of two kinds per sample
+## and model: fig-6_ours_*: ours only, all the variants (fix-all, guide-all, naive, hybrid); fig-6_sota_*: fix-all
+## and the other tools, VeriX-plus (of runme.sh run-verix-plus) at every epsilon (EPSILON_PERCENTS in modes.sh)
 ## USAGE: bash lib/interpret_variants.sh [<mode>]   (default: smoke)
 ## The figures go to data/output/cav27/<mode>/
 
@@ -25,12 +25,18 @@ mkdir -p "$OUTPUT_DIR" >/dev/null || exit $?
 
 width=50
 
-## The variants shown together in one figure
-VARIANTS=(
-    fix-all
-    guide-all
-    naive
+## The kinds of the figures: ours (all the variants) and sota (fix-all and the other tools); the variants of ours of
+## each kind, and the other tools (their variants, with their names in the legend)
+KINDS=(ours sota)
+declare -A KIND_VARIANTS=(
+    [ours]='fix-all guide-all naive hybrid'
+    [sota]='fix-all'
 )
+declare -A KIND_TOOLS=(
+    [ours]=''
+    [sota]='verix'
+)
+declare -A TOOL_LABELS=([verix]=VeriX+)
 strategy=itp_aweak_bstrong
 
 ## '<model_base> <sample> <var1> <var2>', the samples are those of the original s100 dataset (from 1);
@@ -48,49 +54,52 @@ PICKS=(
 
 failed=0
 
-for l in 1 4; do
-    pick_k=0
-    for pick in "${PICKS[@]}"; do
-        pick_char=$(printf "\\$(printf '%03o' $((97+$pick_k)))\n")
-        (( ++pick_k ))
+for kind in ${KINDS[@]}; do
+    for l in 1 4; do
+        pick_k=0
+        for pick in "${PICKS[@]}"; do
+            pick_char=$(printf "\\$(printf '%03o' $((97+$pick_k)))\n")
+            (( ++pick_k ))
 
-        read -r model_base orig_s var1 var2 <<<"$pick"
+            read -r model_base orig_s var1 var2 <<<"$pick"
 
-        dataset=$(mode_dataset $model_base)
-        dataset_base=$(basename "$dataset" .csv)
-        dataset_base=${dataset_base#${model_base}_}
-        s=$(mode_sample $model_base $orig_s) || {
-            printf 'Skipping %s sample %s: not in %s\n' $model_base $orig_s "$dataset"
-            continue
-        }
-        model="$DATA_DIR/models/$model_base/${model_base}_${width}x$l.nnet"
-        domains="$DATA_DIR/domains/$model_base/${model_base}.csv"
+            dataset=$(mode_dataset $model_base)
+            dataset_base=$(basename "$dataset" .csv)
+            dataset_base=${dataset_base#${model_base}_}
+            s=$(mode_sample $model_base $orig_s) || {
+                printf 'Skipping %s sample %s: not in %s\n' $model_base $orig_s "$dataset"
+                continue
+            }
+            model="$DATA_DIR/models/$model_base/${model_base}_${width}x$l.nnet"
+            domains="$DATA_DIR/domains/$model_base/${model_base}.csv"
 
-        for percent in ${EPSILON_PERCENTS[@]}; do
+            ## '<variant> <experiment> <label>': ours, then the tools at every epsilon (in the legend, not 100%: it
+            ## restricts nothing)
+            entries=()
+            for variant in ${KIND_VARIANTS[$kind]}; do
+                entries+=("$variant $strategy $variant")
+            done
+            for variant in ${KIND_TOOLS[$kind]}; do
+                for percent in ${EPSILON_PERCENTS[@]}; do
+                    entries+=("$variant eps$percent ${TOOL_LABELS[$variant]}$( (( $percent == 100 )) || printf ' (ε=%s%%)' $percent )")
+                done
+            done
+
             fexps=()
-            ## The epsilon of VeriX-plus in the legend
             labels=()
-            for variant in "${VARIANTS[@]}" verix; do
-                if [[ $variant == verix ]]; then
-                    fexp="$EXPLANATION_DIR/$model_base/${width}x$l/$dataset_base/verix/eps${percent}.phi.txt"
-                else
-                    fexp="$EXPLANATION_DIR/$model_base/${width}x$l/$dataset_base/$variant/$strategy.phi.txt"
-                fi
+            for entry in "${entries[@]}"; do
+                read -r variant experiment label <<<"$entry"
+                fexp="$EXPLANATION_DIR/$model_base/${width}x$l/$dataset_base/$variant/$experiment.phi.txt"
                 [[ -r $fexp ]] || {
                     printf 'Skipping %s ...\n' "$fexp"
                     continue
                 }
                 fexps+=("$fexp")
-                ## Not 100%: it restricts nothing
-                if [[ $variant == verix ]]; then
-                    labels+=("VeriX+$( (( $percent == 100 )) || printf ' (ε=%s%%)' $percent )")
-                else
-                    labels+=("$variant")
-                fi
+                labels+=("$label")
             done
             (( ${#fexps[@]} )) || continue
 
-            fimg="$OUTPUT_DIR/fig-6_${model_base}_${width}x${l}_${pick_char}-sample-${orig_s}_eps${percent}_${strategy%%_*}_vars-${var1}-${var2}.png"
+            fimg="$OUTPUT_DIR/fig-6_${kind}_${model_base}_${width}x${l}_${pick_char}-sample-${orig_s}_${strategy%%_*}_vars-${var1}-${var2}.png"
             printf 'Generating %s ...\n' "$fimg"
             "$PYTHON" "$SPEXPLAIN" interpret "${fexps[@]}" "slice vars $var1 $var2" "$dataset" --model "$model" --visualize fspace --labels "$(IFS=,; printf %s "${labels[*]}")" --samples $s --output-visualization "$fimg" -q || (( ++failed ))
         done
