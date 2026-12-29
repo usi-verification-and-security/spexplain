@@ -676,6 +676,17 @@ function print_resume_state {
 }
 
 ## Runs all jobs in one GNU parallel queue, with the job list and the joblog in <log dir>
+## <model> <dataset> <variant> -> the directory of the explanations of a job (as set_output_dir_from_model_dataset of
+## ../lib/run), e.g. data/explanations/mnist/50x1/s100_scaled_long/naive for data/models/mnist/mnist_50x1.nnet
+function explanations_dir {
+    local name=$(basename "$(dirname "$2")")
+    local dir=${1/\/models\//\/explanations\/}
+    dir="${dir%.*}/$(basename "$2" .csv)"
+    dir=${dir//\/${name}_/\/}
+    dir=${dir//\/${name}-/\/}
+    printf "%s/%s" "$dir" "$3"
+}
+
 function run_jobs {
     local log_dir="$1"
     ## Batches by FILTER (e.g. running at the same time on a cluster) each have their own job list and joblog,
@@ -695,6 +706,13 @@ function run_jobs {
 
     local joblog="$log_dir/joblog.txt"
     mkdir -p "$log_dir" || exit 1
+
+    ## The explanation directories of the jobs, one by one: the jobs creating them at once may fail on their shared
+    ## parents on NFS (e.g. "mkdir: Already exists" on CSCS)
+    local model dataset variant
+    while IFS=$'\t' read -r model dataset variant; do
+        mkdir -p "$(explanations_dir "$model" "$dataset" $variant)" || exit 1
+    done < <(cut -f4-6 "$JOBS_TMP" | sort -u)
     [[ -z $LOG_DIR && -n $FILTER ]] && printf "%s\n" "$FILTER" >"$log_dir/filter.txt"
 
     local parallel_opts=(--jobs $SLOTS --line-buffer --colsep '\t' --joblog "$joblog")
