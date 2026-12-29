@@ -209,6 +209,14 @@ epsilon_linestyles = {'100%': '-', '25%': '--', '5%': ':'}
 # The other tools, by their variant in runme.sh: VeriX+ (verix) and CORA (cora)
 tool_colors = {'verix': 'purple', 'cora': 'saddlebrown'}
 tool_markers = {'verix': 'o', 'cora': 's'}
+# The epsilons of the tools (and of ours), as in the CSVs, in the order of the legend
+epsilon_order = ['100%', '25%', '5%']
+epsilon_keys = {'100%': 'e=1', '25%': 'e=0.25', '5%': 'e=0.05'}
+
+
+def epsilon_label_suffix(epsilon):
+    # The epsilon in the legend, not 100%: it restricts nothing
+    return '' if epsilon == '100%' else ', ' + rename_algorithm(epsilon_keys.get(epsilon, epsilon))
 
 
 def our_line_style(method, algorithm, several_itps, epsilon=None):

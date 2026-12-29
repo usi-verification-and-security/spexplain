@@ -15,7 +15,8 @@ and `$SCRATCH`. The steps 1 and 2 (the compilation, the image and its local test
 Requirements: MATLAB R2026a, the same update as the MATLAB Runtime of the image
 (`containers.mathworks.com/matlab-runtime:r2026a`, Update 5 so far), with MATLAB Compiler and the products
 of CORA for neural networks: Deep Learning Toolbox, Optimization Toolbox, Statistics and Machine Learning
-Toolbox and Symbolic Math Toolbox (e.g. `mpm install --release=R2026a --products MATLAB_Compiler ...`).
+Toolbox and Symbolic Math Toolbox (e.g. `mpm install --release=R2026a --products MATLAB_Compiler ...`), and for
+the CNN models the support package Deep Learning Toolbox Converter for ONNX Model Format.
 
 ```bash
 data/scripts/cav27/cora/build.sh <CORA dir>
@@ -26,6 +27,11 @@ If `<CORA dir>` does not exist, it clones CORA `v2026.1.0` into it and applies t
 The application goes to `docker/cav27/cora/cora_explain/` (`cora_explain_dataset` and
 `run_cora_explain_dataset.sh`), which `runme.sh run-cora` then uses by default; locally,
 the MATLAB installation works as the runtime.
+The CNN models (`data/models/<name>/cnn/<id>.onnx`) are imported by CORA itself
+(`neuralNetwork/readONNXNetwork`) into `cora_explain/networks/` at the same time, as the compiled
+application cannot import ONNX (the importer needs the libraries of the ONNX support package of the
+Deep Learning Toolbox): rebuild after changing them (the jobs check them against
+`networks/sha256sums.txt`).
 
 ## 2. Build the image
 

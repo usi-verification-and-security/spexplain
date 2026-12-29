@@ -9,11 +9,12 @@ FROM containers.mathworks.com/matlab-runtime:${MATLAB_RELEASE}
 
 USER root
 
-# What runme.sh and cora1.sh of SpExplAIn use: bash, GNU parallel, Python (to_phi.py), awk, column, timeout
+# What runme.sh and cora1.sh of SpExplAIn use: bash, GNU parallel, Python (to_phi.py; with onnx and numpy, the CNN
+# models of onnx_reference.py), awk, column, timeout
 RUN export DEBIAN_FRONTEND=noninteractive \
     && apt-get update \
     && apt-get install --no-install-recommends --yes \
-        bash coreutils gawk parallel python3 bsdextrautils procps ca-certificates \
+        bash coreutils gawk parallel python3 python3-onnx bsdextrautils procps ca-certificates \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
