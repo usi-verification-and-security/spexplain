@@ -1129,31 +1129,65 @@ function relaxed_cached {
 }
 export -f relaxed_cached
 
-## One explanation file: relaxed_features.py into the cache file, unless it is up to date
+## One explanation of an explanation file (so that the explanations of a file are analyzed in parallel too):
+## relaxed_features.py --index <k> into the part file <cache>.parts/<k>.txt, unless it is up to date
+## (the parts of an interrupted run are kept); the last part of the file makes its cache file (relaxed_assemble)
 function relaxed_one {
     local phi="$1"
     local dataset="$2"
     ## $3: the model, not needed (the explanations define their neuron variables)
     local cache="$4"
     local outer=$5
+    local index=$6
+    local n=$7
 
-    relaxed_cached "$phi" "$cache" && return 0
-
-    local opts=()
-    (( $outer )) && opts+=(--outer)
-    mkdir -p "$(dirname "$cache")" || return 1
-    ## Via a new file (see new_file_for)
-    local tmp
-    tmp=$(new_file_for "$cache") || return 1
-    "$PYTHON" "$SCRIPTS_DIR/cav27/lib/relaxed_features.py" "$phi" "$dataset" "${opts[@]}" >"$tmp" || {
-        rm -f "$tmp"
-        printf "relaxed_features.py failed: %s\n" "$phi" >&2
-        return 1
+    local parts="$cache.parts"
+    local part="$parts/$index.txt"
+    [[ -s $part && $part -nt $phi && $part -nt $SCRIPTS_DIR/cav27/lib/relaxed_features.py ]] || {
+        local opts=()
+        (( $outer )) && opts+=(--outer)
+        mkdir -p "$parts" || return 1
+        ## Via a new file (see new_file_for)
+        local tmp
+        tmp=$(new_file_for "$part") || return 1
+        "$PYTHON" "$SCRIPTS_DIR/cav27/lib/relaxed_features.py" "$phi" "$dataset" "${opts[@]}" --index $index >"$tmp" || {
+            rm -f "$tmp"
+            printf "relaxed_features.py failed: %s (explanation %d)\n" "$phi" $index >&2
+            return 1
+        }
+        mv -f "$tmp" "$part"
     }
-    mv -f "$tmp" "$cache"
+
+    ## The file is done once all its parts are (more jobs finishing at once may each make the same cache file)
+    relaxed_assemble "$phi" "$cache" $n || return 0
     printf "Done: %s\n" "${phi#$DATA_DIR/explanations/}"
 }
 export -f relaxed_one
+
+## <phi> <cache> <explanations> -> the cache file of the parts of relaxed_one, if all of them are there (in the order
+## of the explanations; the parts are kept, see action_relaxed_features); returns 1 otherwise
+function relaxed_assemble {
+    local phi="$1"
+    local cache="$2"
+    local n=$3
+
+    local parts="$cache.parts"
+    local k
+    for (( k = 1; k <= $n; k++ )); do
+        [[ -s $parts/$k.txt ]] || return 1
+    done
+    ## Via a new file (see new_file_for)
+    local tmp
+    tmp=$(new_file_for "$cache") || return 1
+    for (( k = 1; k <= $n; k++ )); do
+        cat "$parts/$k.txt"
+    done >>"$tmp" || {
+        rm -f "$tmp"
+        return 1
+    }
+    mv -f "$tmp" "$cache"
+}
+export -f relaxed_assemble
 
 function action_relaxed_features {
     local output_dir=$DATA_DIR/output/cav27/$MODE
@@ -1171,18 +1205,33 @@ function action_relaxed_features {
         rm -f "$tasks"
         exit 1
     }
-    local n_todo=$(while IFS=$'\t' read -r _ _ _ _ _ phi _ _ cache _; do
-        relaxed_cached "$phi" "$cache" || echo
-    done <"$tasks" | wc -l)
+    ## The explanations of the files to analyze, as jobs: <phi> <dataset> <model> <cache> <outer> <index> <explanations>,
+    ## those of the smallest files first (mostly the fastest ones: a run stopped early has the most files done, for
+    ## --tables-only)
+    local todo=$(mktemp)
+    local phi dataset model cache outer n k size
+    while IFS=$'\t' read -r _ _ _ _ _ phi dataset model cache outer; do
+        relaxed_cached "$phi" "$cache" && {
+            ## Left from a run stopped after the cache file was made
+            rm -rf "$cache.parts"
+            continue
+        }
+        n=$(grep -c . "$phi")
+        size=$(stat -c %s "$phi")
+        for (( k = 1; k <= $n; k++ )); do
+            printf "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\n" $size "$phi" "$dataset" "$model" "$cache" $outer $k $n
+        done
+    done <"$tasks" | sort -s -t$'\t' -k1,1n | cut -f2- >"$todo"
+    local n_todo=$(cut -f1 "$todo" | sort -u | wc -l)
 
-    printf "Explanation files: %d (%d to analyze, %d with the outer widths)\nParallel:    %d jobs at once\nTables:      %s\n\n" \
-        $n_tasks $n_todo $(awk -F'\t' '$10' "$tasks" | wc -l) $SLOTS "$output_dir/table-relaxed_*"
+    printf "Explanation files: %d (%d to analyze, %d explanations; %d with the outer widths)\nParallel:    %d jobs at once\nTables:      %s\n\n" \
+        $n_tasks $n_todo $(wc -l <"$todo") $(awk -F'\t' '$10' "$tasks" | wc -l) $SLOTS "$output_dir/table-relaxed_*"
     check_cpus
 
     [[ $DRY_RUN == 1 ]] && {
         printf "DRY RUN - the explanation files:\n"
         cut -f4,5,6,10 "$tasks" | sed "s|$DATA_DIR/explanations/||" | column -t -s$'\t'
-        rm -f "$tasks"
+        rm -f "$tasks" "$todo"
         exit 0
     }
 
@@ -1190,12 +1239,25 @@ function action_relaxed_features {
 
     ## The tables are written also if some explanation files failed, without them
     local failed=0
-    if [[ $TABLES_ONLY == 1 ]]; then
-        (( $n_todo )) && printf "Tables only: left out the explanation files not analyzed: %d\n\n" $n_todo
-    else
-        cut -f6-10 "$tasks" | parallel --jobs $SLOTS --colsep '\t' --halt never relaxed_one {1} {2} {3} {4} {5} ||
-            failed=1
-    fi
+    [[ $TABLES_ONLY == 1 ]] ||
+        parallel --jobs $SLOTS --colsep '\t' --halt never relaxed_one {1} {2} {3} {4} {5} {6} {7} <"$todo" || failed=1
+    ## The cache files of the explanation files with all their parts (also of a stopped run, for --tables-only),
+    ## then without the parts
+    local n_left=0
+    while IFS=$'\t' read -r phi _ _ cache _ _ n; do
+        relaxed_cached "$phi" "$cache" || relaxed_assemble "$phi" "$cache" $n || {
+            (( ++n_left ))
+            [[ $TABLES_ONLY == 1 ]] || {
+                printf "Not all the explanations analyzed: %s\n" "${phi#$DATA_DIR/explanations/}" >&2
+                failed=1
+            }
+            continue
+        }
+        rm -rf "$cache.parts"
+    done < <(awk -F'\t' '!seen[$1]++' "$todo")
+    rm -f "$todo"
+    [[ $TABLES_ONLY == 1 ]] && (( $n_left )) &&
+        printf "Tables only: left out the explanation files not analyzed: %d\n\n" $n_left
 
     ## One CSV per benchmark and width (and of the CNN models): the means over the convex explanations, and the counts of the explanations
     ## without the timeouts (the non-convex ones are only counted, see relaxed_features.py)

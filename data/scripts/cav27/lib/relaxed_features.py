@@ -25,12 +25,13 @@
 ## directly from the slacks of the constraints in the sample, the Linf diameter by bisection over t (the maximum
 ## of a constraint over a box is per feature at its bound, and it grows with t), without LPs.
 ##
-## USAGE: relaxed_features.py <explanations> <dataset> [--outer] [--sample-tolerance <t>]
+## USAGE: relaxed_features.py <explanations> <dataset> [--outer] [--sample-tolerance <t>] [--index <k>]
 ##   <explanations>  file with the explanations in the SMT-LIB2 format, one per sample (e.g. phi.txt)
 ##   <dataset>       the CSV file of the samples
 ##   --sample-tolerance <t>  of the sample satisfying the explanation (default: SAMPLE_TOLERANCE)
 ##   --outer         also compute the outer widths of the features of the non-interval explanations (by LPs; of
 ##                   the interval ones always)
+##   --index <k>     only the k-th explanation (from 1; e.g. to analyze the explanations of a file in parallel)
 ## Prints a line per explanation: <relaxed features> <features> <Linf diameter> <mean inner width>
 ## <mean outer width> <kind>,
 ## the kind is convex, nonconvex, undefined (with neuron variables that it does not define: incomplete), or timeout
@@ -198,6 +199,17 @@ def analyze(explanation, sample, with_outer, sample_tolerance):
 def main(args):
     with_outer = '--outer' in args
     args = [a for a in args if a != '--outer']
+    index = None
+    if '--index' in args:
+        i = args.index('--index')
+        try:
+            index = int(args[i + 1])
+        except (IndexError, ValueError):
+            index = 0
+        if index < 1:
+            print('Option --index must be followed by a positive integer', file=sys.stderr)
+            return 1
+        del args[i:i + 2]
     sample_tolerance = SAMPLE_TOLERANCE
     if '--sample-tolerance' in args:
         i = args.index('--sample-tolerance')
@@ -213,7 +225,7 @@ def main(args):
             return 1
         del args[i:i + 2]
     if len(args) != 2:
-        print('USAGE: relaxed_features.py <explanations> <dataset> [--outer] [--sample-tolerance <t>]',
+        print('USAGE: relaxed_features.py <explanations> <dataset> [--outer] [--sample-tolerance <t>] [--index <k>]',
               file=sys.stderr)
         return 1
     dataset = Dataset(args[1])
@@ -226,8 +238,12 @@ def main(args):
             if not line:
                 continue
             idx += 1
+            if index is not None and idx != index:
+                continue
             if line == '<null>':
                 print('- - - - - timeout')
+                if index is not None:
+                    break
                 continue
             if idx > len(dataset):
                 print(f'{args[0]}: more explanations than samples in {args[1]}', file=sys.stderr)
@@ -240,6 +256,11 @@ def main(args):
                 return 1
             print('-' if relaxed is None else relaxed, n_vars,
                   *('-' if v is None else f'{v:.6g}' for v in (diameter, inner, outer)), kind, flush=True)
+            if index is not None:
+                break
+    if index is not None and idx < index:
+        print(f'{args[0]}: no explanation {index}', file=sys.stderr)
+        return 1
     return 0
 
 
