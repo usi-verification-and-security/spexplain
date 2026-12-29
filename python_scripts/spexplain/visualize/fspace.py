@@ -28,6 +28,8 @@ CLASS_ALPHA = 0.5
 BOUNDARY_COLOR = 'black'
 # The number of the points of the grid in each dimension
 RESOLUTION = 300
+# The region of a slice is a point if all its vertices are within this distance (in the scaled features)
+POINT_TOLERANCE = 1e-9
 
 
 class Config:
@@ -99,6 +101,11 @@ def caption(idx, expected, sample, config):
     return title
 
 
+def _is_point(vertices):
+    """Whether the region of a slice (its vertices) is a single point, e.g. of an explanation that fixes both features."""
+    return len(vertices) > 0 and np.ptp(np.asarray(vertices), axis=0).max() <= POINT_TOLERANCE
+
+
 def save(series, sample, config, file, title=None, show=False):
     """Save the explanations and the sample.
 
@@ -119,7 +126,11 @@ def save(series, sample, config, file, title=None, show=False):
             axes.plot([], [], color=color, linewidth=width, label=f'{label} (<null>)')
             continue
 
-        if len(vertices) >= 3:
+        if _is_point(vertices):
+            # Hardly visible (e.g. under the sample): named in the legend, as an empty explanation
+            axes.plot(vertices[:1, 0], vertices[:1, 1], color=color, linewidth=width, marker='o', zorder=2,
+                      label=f'{label} (point)')
+        elif len(vertices) >= 3:
             ring = np.vstack([vertices, vertices[:1]])
             axes.fill(ring[:, 0], ring[:, 1], color=color, alpha=alpha, zorder=1)
             axes.plot(ring[:, 0], ring[:, 1], color=color, linewidth=width, zorder=2, label=label)
