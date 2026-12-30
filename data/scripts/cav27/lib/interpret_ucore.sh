@@ -51,6 +51,8 @@ dataset=$(mode_dataset $model_base)
 dataset_base=$(basename "$dataset" .csv)
 dataset_base=${dataset_base#${model_base}_}
 model="$DATA_DIR/models/$model_base/${model_base}_${width}x$l.nnet"
+## The features in the real units on the axes
+domains="$DATA_DIR/domains/$model_base/${model_base}.csv"
 
 failed=0
 
@@ -84,7 +86,7 @@ for pick in "${PICKS[@]}"; do
 
         fimg="$OUTPUT_DIR/fig-10_${model_base}_${width}x${l}_${pick_char}-sample-${orig_s}_${variant_char}-${variant}_itp_vars-${var1}-${var2}.png"
         printf 'Generating %s ...\n' "$fimg"
-        "$PYTHON" "$SPEXPLAIN" interpret "${fexps[@]}" "slice vars $var1 $var2" "$dataset" --model "$model" --visualize fspace --samples $s --output-visualization "$fimg" -q || (( ++failed ))
+        "$PYTHON" "$SPEXPLAIN" interpret "${fexps[@]}" "slice vars $var1 $var2" "$dataset" --model "$model" --visualize fspace --visualization-domains "$domains" --samples $s --output-visualization "$fimg" -q || (( ++failed ))
     done
 done
 

@@ -141,6 +141,7 @@ for kind in ${KINDS[@]}; do
             continue
         }
         model="$DATA_DIR/models/$model_base/${model_base}_${width}x$l.nnet"
+        ## The features in the real units on the axes
         domains="$DATA_DIR/domains/$model_base/${model_base}.csv"
 
         ## '<variant> <experiment> <color> <line style> <marker> <label>' (marker - for none): ours (with more
@@ -185,7 +186,7 @@ for kind in ${KINDS[@]}; do
 
         fimg="$OUTPUT_DIR/fig-6_${kind}_${model_base}_${width}x${l}_${pick_char}-sample-${orig_s}_${strategy%%_*}_vars-${var1}-${var2}.png"
         printf 'Generating %s ...\n' "$fimg"
-        "$PYTHON" "$SPEXPLAIN" interpret "${fexps[@]}" "slice vars $var1 $var2" "$dataset" --model "$model" --visualize fspace --labels "$(IFS=,; printf %s "${labels[*]}")" --colors "$(IFS=,; printf %s "${colors[*]}")" --line-styles "$(IFS=,; printf %s "${line_styles[*]}")" --markers "$(IFS=,; printf %s "${markers[*]}")" --samples $s --output-visualization "$fimg" -q || (( ++failed ))
+        "$PYTHON" "$SPEXPLAIN" interpret "${fexps[@]}" "slice vars $var1 $var2" "$dataset" --model "$model" --visualize fspace --visualization-domains "$domains" --labels "$(IFS=,; printf %s "${labels[*]}")" --colors "$(IFS=,; printf %s "${colors[*]}")" --line-styles "$(IFS=,; printf %s "${line_styles[*]}")" --markers "$(IFS=,; printf %s "${markers[*]}")" --samples $s --output-visualization "$fimg" -q || (( ++failed ))
     done
 done
 
