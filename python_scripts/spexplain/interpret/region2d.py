@@ -4,6 +4,9 @@ import numpy as np
 
 # Feasibility tolerance in geometric units (the constraints are normalized)
 TOLERANCE = 1e-7
+# The constraints with smaller coefficients are of none of the features, e.g. of the other features fixed in a slice,
+# with only the rounding errors of their substitution left
+ZERO_NORM = 1e-12
 
 
 def vertices(A, B):
@@ -17,7 +20,13 @@ def vertices(A, B):
     A = np.vstack([A, [[1, 0], [-1, 0], [0, 1], [0, -1]]])
     B = np.concatenate([B, [1, 0, 1, 0]])
 
+    # The constraints of none of the features (see ZERO_NORM) hold, or the region is empty; normalized, their rounding
+    # errors would be arbitrary constraints
     norms = np.linalg.norm(A, axis=1)
+    zero = norms <= ZERO_NORM
+    if np.any(B[zero] < -TOLERANCE):
+        return np.empty((0, 2))
+    A, B, norms = A[~zero], B[~zero], norms[~zero]
     A, B = A / norms[:, None], B / norms
 
     i, j = np.triu_indices(len(A), k=1)
