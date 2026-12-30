@@ -142,7 +142,7 @@ for (layout, (tasks, n_rows)), (family, (width, suffix)) in (
             # Ours at 100% only (read_ours)
             for (method, algorithm, epsilon), group in ours.groupby(['Method', 'Experiment Name', 'Epsilon'], sort=False,
                                                                     observed=True):
-                label = rename_method_algorithm(method, algorithm) + epsilon_label_suffix(epsilon)
+                label = rename_method_algorithm(method, algorithm, epsilon)
                 legend_ranks[label] = (ours_methods.index(method), ours_itp.index(algorithm),
                                        epsilon_order.index(epsilon))
                 ax.plot(group['Model Size'] * n_relus, group['PAR-2'], label=label,
@@ -181,7 +181,7 @@ for (layout, (tasks, n_rows)), (family, (width, suffix)) in (
     fig.legend(
         legend_entries.values(),
         legend_entries.keys(),
-        title='Method - ' + r'$\mathit{Itp}$ Algorithm / $\epsilon$',
+        title='Method (' + r'$\mathit{Itp}$ Algorithm / $\varepsilon$)',
         loc='upper center',
         title_fontsize=legend_fs + 2,
         bbox_to_anchor=(0.5, 0.0),

@@ -190,10 +190,12 @@ for group_name, prefixes in model_groups.items():
         for handle, label in zip(*ax.get_legend_handles_labels()):
             legend_entries.setdefault(label, handle)
 
+    # With the epsilons of the other tools, as in plot_compare_with_sota.py
+    with_tools = any(label.startswith(name) for label in legend_entries for name in tools.values())
     fig.legend(
         legend_entries.values(),
         legend_entries.keys(),
-        title='Method - ' + r'$\mathit{Itp}$ Algorithm',
+        title='Method (' + r'$\mathit{Itp}$ Algorithm' + (r' / $\varepsilon$' if with_tools else '') + ')',
         loc='upper center',
         title_fontsize=legend_fs + 2,
         bbox_to_anchor=(0.5, 0.0),

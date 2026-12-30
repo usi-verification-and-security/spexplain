@@ -3,6 +3,7 @@ import os
 import re
 import tempfile
 
+import matplotlib.colors
 import numpy as np
 import pandas as pd
 
@@ -32,9 +33,9 @@ alg_mapping = {
     'mid': r'$\mathtt{mid}$',
     'strong': r'$\mathtt{strong}$',
     'stronger': r'$\mathtt{stronger}$',
-    'e=1': r'$\epsilon=100\%$',
-    'e=0.25': r'$\epsilon=25\%$',
-    'e=0.05': r'$\epsilon=5\%$',
+    'e=1': r'$\varepsilon=100\%$',
+    'e=0.25': r'$\varepsilon=25\%$',
+    'e=0.05': r'$\varepsilon=5\%$',
 }
 
 
@@ -44,8 +45,10 @@ def rename_algorithm(algorithm):
     return alg_mapping.get(algorithm, algorithm)
 
 
-def rename_method_algorithm(method, algorithm):
-    return method + ' - ' + rename_algorithm(algorithm)
+def rename_method_algorithm(method, algorithm, epsilon='100%'):
+    # E.g. 'Fix-all (weak)', with the epsilon if any (see epsilon_label_suffix): 'Fix-all (weak, ε=25%)'
+    epsilon = '' if epsilon == '100%' else ', ' + rename_algorithm(epsilon_keys.get(epsilon, epsilon))
+    return method + ' (' + rename_algorithm(algorithm) + epsilon + ')'
 
 # def rename_alg(algorithm):
 #     print(algorithm)
@@ -197,8 +200,12 @@ def draw_model_names(ax, model_x):
     top.set_xticklabels([m for m, _ in model_x], fontsize=tick_fs - 2, rotation=45, ha='left', rotation_mode='anchor')
 
 
-# Common line format of all plots. Lines are colored by method (plot_colors; the other tools: tool_colors), and their
-# style tells apart the epsilons, the same for ours and the tools (epsilon_linestyles; solid without an epsilon).
+# Common line format of all plots, and of the interpretation figures (lib/interpret_variants.sh). Lines are colored by
+# method (plot_colors; the other tools: tool_colors), slightly shaded by the epsilon (epsilon_shades), and without an
+# epsilon (ours) by the Itp algorithm (itp_shades); see shaded. Their style tells apart the epsilons, the same for
+# ours and the tools (epsilon_linestyles), and without an epsilon the Itp algorithms of ours, as the epsilons from
+# solid for the weak one (the largest explanations, as solid for the largest epsilon) to more broken for the stronger
+# ones (itp_linestyles).
 # Markers are hollow and tell apart the Itp algorithms when a plot shows several of them, otherwise the methods
 # (of the tools: tool_markers).
 line_width = 1.5
@@ -206,6 +213,11 @@ marker_size = 8
 method_markers = {'Direct': 'd', 'Guide-all': '^', 'Fix-all': 'v', 'Hybrid': 'x'}
 itp_markers = {'weaker': 'd', 'weak': '^', 'mid': 'v', 'strong': 'x', 'stronger': 'o'}
 epsilon_linestyles = {'100%': '-', '25%': '--', '5%': ':'}
+# The shades of the color by the epsilon and by the Itp algorithm: the share of white (+) or black (-) mixed in; of
+# the largest epsilon and of weak (of the main results) the color itself
+epsilon_shades = {'100%': 0, '25%': -0.12, '5%': -0.24}
+itp_linestyles = {'weaker': (0, (6, 2, 1, 2, 1, 2)), 'weak': '-', 'mid': '--', 'strong': ':', 'stronger': '-.'}
+itp_shades = {'weaker': 0.25, 'weak': 0, 'mid': -0.12, 'strong': -0.24, 'stronger': -0.36}
 # The other tools, by their variant in runme.sh: VeriX+ (verix) and CORA (cora)
 tool_colors = {'verix': 'purple', 'cora': 'saddlebrown'}
 tool_markers = {'verix': 'o', 'cora': 's'}
@@ -215,19 +227,31 @@ epsilon_keys = {'100%': 'e=1', '25%': 'e=0.25', '5%': 'e=0.05'}
 
 
 def epsilon_label_suffix(epsilon):
-    # The epsilon in the legend, not 100%: it restricts nothing
-    return '' if epsilon == '100%' else ', ' + rename_algorithm(epsilon_keys.get(epsilon, epsilon))
+    # The epsilon in the legend, e.g. 'CORA (ε=25%)' as in the interpretation figures; not 100%: it restricts nothing
+    return '' if epsilon == '100%' else ' (' + rename_algorithm(epsilon_keys.get(epsilon, epsilon)) + ')'
+
+
+def shaded(color, share):
+    # The color with the share of white (+) or black (-) mixed in (see epsilon_shades, itp_shades)
+    rgb = np.array(matplotlib.colors.to_rgb(color))
+    return tuple(rgb + share * (1 - rgb) if share > 0 else rgb * (1 + share))
 
 
 def our_line_style(method, algorithm, several_itps, epsilon=None):
     marker = itp_markers.get(algorithm, 'o') if several_itps else method_markers.get(method, 'o')
-    return dict(color=plot_colors.get(method, 'black'), marker=marker, markerfacecolor='none',
-                markersize=marker_size, linestyle=epsilon_linestyles.get(epsilon, '-'), linewidth=line_width)
+    color = plot_colors.get(method, 'black')
+    if epsilon not in (None, '100%'):
+        color, linestyle = shaded(color, epsilon_shades[epsilon]), epsilon_linestyles[epsilon]
+    else:
+        color, linestyle = shaded(color, itp_shades.get(algorithm, 0)), itp_linestyles.get(algorithm, '-')
+    return dict(color=color, marker=marker, markerfacecolor='none', markersize=marker_size, linestyle=linestyle,
+                linewidth=line_width)
 
 
 def tool_line_style(tool, epsilon):
-    return dict(color=tool_colors[tool], marker=tool_markers[tool], markerfacecolor='none', markersize=marker_size,
-                linestyle=epsilon_linestyles.get(epsilon, '-'), linewidth=line_width)
+    return dict(color=shaded(tool_colors[tool], epsilon_shades.get(epsilon, 0)), marker=tool_markers[tool],
+                markerfacecolor='none', markersize=marker_size, linestyle=epsilon_linestyles.get(epsilon, '-'),
+                linewidth=line_width)
 
 
 # Font sizes

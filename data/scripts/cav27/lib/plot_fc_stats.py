@@ -174,7 +174,7 @@ for (layout, (layout_tasks, grid, figsize)), name in [(l, w) for l in layouts.it
     fig.legend(
         handles,
         labels,
-        title='Method - '+ r'$\mathit{Itp}$ Algorithm',
+        title='Method (' + r'$\mathit{Itp}$ Algorithm)',
         loc='upper center',
         title_fontsize=legend_fs + 6,
         bbox_to_anchor=(0.5, 0.0),
