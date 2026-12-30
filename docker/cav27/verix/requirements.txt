@@ -1,0 +1,15 @@
+# The Python packages of VeriX-plus, pinned as in its verix.yml (Python 3.8), without TensorFlow;
+# pandas is used by the scripts of the experiments; auto_LiRPA (the bounds of the CNNs) is installed separately;
+# setuptools is imported by torch.utils.cpp_extension, which auto_LiRPA imports (not in the venv of uv by default)
+numpy==1.24.4
+scipy==1.10.1
+pandas==2.0.3
+torch==2.2.2+cpu; platform_machine == 'x86_64'
+torch==2.2.2; platform_machine == 'aarch64'
+onnx==1.15.0
+onnxruntime==1.17.1
+protobuf==3.20.3
+matplotlib==3.7.5
+scikit-image==0.21.0
+bound-propagation==0.4.3
+setuptools==69.5.1
