@@ -1,9 +1,10 @@
 # Estimates the peak memory of the jobs of runme.sh, from the architecture of their networks, for the packing of
-# runme_distributed.sh.
+# runme_distributed.sh; also of the jobs of the other tools (run-verix-plus, run-cora), see TOOL_ESTIMATES.
 # USAGE: memory_estimates.py < <jobs> > <estimates>
 #   <jobs>       lines <job id> <timeout per sample in seconds> <model file> (tab-separated), the job id being
 #                <name>/<model id>/<variant>/<experiment> (see runme.sh)
-#   <estimates>  lines <job id> <estimated peak memory in GB> (tab-separated), in the order of the jobs
+#   <estimates>  lines <job id> <estimated peak memory in GB> (tab-separated), in the order of the jobs; none for
+#                the jobs of a tool without an estimate (see TOOL_ESTIMATES)
 # The models are .nnet or .onnx files. The architecture of an .onnx one is read from manifest.csv next to it (the
 # row of the file in column onnx: num_classes, relu_neurons, and relu_layers and coefficients, which this script
 # adds); without them, from the file, which needs the onnx package.
@@ -46,11 +47,13 @@ AWEAKER_SCALE = 1.15
 
 
 class Architecture:
-    def __init__(self, relus, layers, classes, coefficients):
+    def __init__(self, relus, layers, classes, coefficients, cnn=False):
         self.relus = relus
         self.layers = layers
         self.classes = classes
         self.coefficients = coefficients
+        # Of a CNN model (an .onnx one), not of a fully connected one (.nnet)
+        self.cnn = cnn
 
 
 def nnet_architecture(path):
@@ -90,7 +93,7 @@ def onnx_architecture(path):
         elif node.op_type in ('AveragePool', 'MaxPool'):
             kernel = next(a.ints for a in node.attribute if a.name == 'kernel_shape')
             coefficients += size(node.output[0]) * kernel[0] * kernel[1]
-    return Architecture(relus, layers, size(graph.output[0].name), coefficients)
+    return Architecture(relus, layers, size(graph.output[0].name), coefficients, cnn=True)
 
 
 MANIFEST_COLUMNS = ('relu_layers', 'coefficients')
@@ -111,7 +114,7 @@ def manifest_architecture(path):
     if row is None or any(not row.get(c) for c in MANIFEST_COLUMNS):
         return None
     return Architecture(int(row['relu_neurons']), int(row['relu_layers']), int(row['num_classes']),
-                        int(row['coefficients']))
+                        int(row['coefficients']), cnn=True)
 
 
 def architecture(path):
@@ -154,7 +157,46 @@ def jump_scale(variant, experiment, layers):
     return scale
 
 
+# VeriX-plus, fitted to single samples, with a margin. Of the fully connected networks, mostly the dense matrices of
+# Marabou, the same in each query, so not growing with the time: a base and a term quadratic in the ReLUs (heart_attack
+# 200x8 1.2 GB, mnist 50x1 0.35 GB, mnist and gtsrb 200x30 13.1 GB, within 7%). Of the CNNs, first the bounds of the
+# traversal order, by alpha-CROWN on a batch of the sample with each pixel perturbed, a scale of the estimate of
+# fix-all: at most 5.5 times it with one convolution (2 layers of ReLUs; up to 13.1 GB, gtsrb AB1); the deeper ones
+# exceed 40 GB within a minute or reach 15-32 GB at the timeout of 10 min, without the order (VERIX_DEEP_CNN_ESTIMATE).
+VERIX_FC_BASE = 0.35
+# GB per (thousand ReLUs) squared
+VERIX_FC_PER_RELU2 = 0.33
+VERIX_FC_MARGIN = 1.25
+VERIX_CNN_SCALE = 6.0
+VERIX_DEEP_CNN_ESTIMATE = 64.0
+
+
+def verix_estimate(arch, timeout):
+    if not arch.cnn:
+        return VERIX_FC_MARGIN * (VERIX_FC_BASE + VERIX_FC_PER_RELU2 * (arch.relus / 1000)**2)
+    if arch.layers <= 2:
+        return VERIX_CNN_SCALE * estimate(arch, 'fix-all', '', timeout)
+    return VERIX_DEEP_CNN_ESTIMATE
+
+
+# CORA: mostly its MATLAB Runtime (about 0.95 GB); at most 1.66 GB on single samples of the largest networks of each
+# benchmark (gtsrb S6), independent of the timeout and epsilon; with a margin
+CORA_ESTIMATE = 2.0
+
+
+# The other tools (the variant of their jobs, see SOTA_TOOLS of runme.sh): the peak memory of a job, from the
+# architecture of its network and the timeout per sample; the jobs of a tool without an estimate get none (they
+# count as 0 in a batch, and a batch of only such jobs is packed by time only)
+TOOL_ESTIMATES = {
+    'verix': verix_estimate,
+    'cora': lambda arch, timeout: CORA_ESTIMATE,
+}
+TOOLS = ('verix', 'cora')
+
+
 def estimate(arch, variant, experiment, timeout):
+    if variant in TOOLS:
+        return TOOL_ESTIMATES[variant](arch, timeout) if variant in TOOL_ESTIMATES else None
     coefficients = arch.coefficients / 1e6
     return (BASE + LOAD_PER_COEFFICIENT * coefficients + GROWTH_PER_COEFFICIENT * coefficients * timeout
             + jump_scale(variant, experiment, arch.layers) * JUMP_PER_RELU_CLASS * arch.relus * arch.classes)
@@ -173,4 +215,6 @@ for line in sys.stdin:
     _, _, variant, experiment = job_id.split('/')
     if model not in architectures:
         architectures[model] = architecture(model)
-    print(f'{job_id}\t{estimate(architectures[model], variant, experiment, float(timeout)):.2f}')
+    gb = estimate(architectures[model], variant, experiment, float(timeout))
+    if gb is not None:
+        print(f'{job_id}\t{gb:.2f}')

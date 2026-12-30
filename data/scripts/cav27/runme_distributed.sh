@@ -2,7 +2,7 @@
 ## The distributed run of runme.sh on a cluster: the jobs of the action and the mode as batches of whole models,
 ## each batch one submission through WRAPPER (one node), all running at the same time.
 ## The models are packed into the fewest batches that fit them, each up to BATCH_TIME_TARGET of NODE_TIME_LIMIT
-## (more only with a model whose worst case alone is over it) and, with run, NODE_MEM_GB of memory; each batch gets
+## (more only with a model whose worst case alone is over it) and NODE_MEM_GB of memory; each batch gets
 ## the time limit of its worst case (every explanation times out), at most NODE_TIME_LIMIT.
 ## The models are spread evenly: the largest first (by the larger of their shares of the time and the memory
 ## of a node), each into the batch where the sum of its time and memory shares stays the lowest.
@@ -51,9 +51,9 @@
 ##   TIME_MARGIN       percentage added to the worst case of a batch (default: 25)
 ##   BATCH_TIME_TARGET percentage of NODE_TIME_LIMIT that a batch takes, more only for a model whose worst case
 ##                     alone is over it; lower makes more, shorter batches running at the same time (default: 25)
-##   NODE_MEM_GB       run: the memory of a node that a batch takes, in GB, more only for a model whose estimate
+##   NODE_MEM_GB       the memory of a node that a batch takes, in GB, more only for a model whose estimate
 ##                     alone is over it; 0 for no memory bound (default: 220, of a node of 236 GiB)
-##   PYTHON            run: Python for the memory estimates (default: python3)
+##   PYTHON            Python for the memory estimates (default: python3)
 ##   FILTER            regex over the job ids: only the models with a matching job (all their jobs run)
 ## The others, e.g. ENV or DEBUG of the wrapper, pass through to the batches; LOG_DIR is not allowed.
 
@@ -150,9 +150,8 @@ export CPU_PERCENTAGE=${CPU_PERCENTAGE:-50}
 NODE_TIME_LIMIT=${NODE_TIME_LIMIT:-24h}
 TIME_MARGIN=${TIME_MARGIN:-25}
 BATCH_TIME_TARGET=${BATCH_TIME_TARGET:-25}
-## The memory estimates are of the explanations of spexplain
+## The memory estimates are of the explanations of spexplain and of the other tools (see lib/memory_estimates.py)
 NODE_MEM_GB=${NODE_MEM_GB:-220}
-[[ $ACTION == run ]] || NODE_MEM_GB=0
 PYTHON=${PYTHON:-python3}
 ## The batches compute the same slots (see runme.sh)
 export CPUS=$NPROC
@@ -390,6 +389,8 @@ else
             printf "The memory estimates failed (PYTHON: %s); NODE_MEM_GB=0 packs without them\n" "$PYTHON" >&2
             exit 1
         }
+        ## None, e.g. of the jobs of a tool without an estimate: packed by time only
+        [[ -n $ESTIMATES ]] || NODE_MEM_GB=0
     }
 
     index=$(pack <<<"$jobs")
