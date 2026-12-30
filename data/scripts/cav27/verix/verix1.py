@@ -11,7 +11,8 @@ Usage
 The model is read from <model>.nnet (see make_model) or <model>.onnx (see make_cnn_model).
 Marabou answers each query only by its preprocessing (see check_marabou).
 The results go to <results dir>/<index>/: sat.txt and unsat.txt of VeriX, or robust.txt
-if the network is robust already with all features perturbed (see to_phi.py).
+if the network is robust already with all features perturbed (see to_phi.py), time.txt (seconds, without loading
+Python and the networks) and maxrss.txt (the peak memory of the process, KB).
 The indices of VeriX are of the pixels, each with all its channels, or of the features of tabular data.
 The label is the last column of the dataset.
 """
@@ -20,6 +21,7 @@ import copy
 import importlib.abc
 import importlib.util
 import os
+import resource
 import sys
 import time
 import types
@@ -284,6 +286,10 @@ def main():
     verix_time = time.time() - verix_tick
     with open(result_dir + 'time.txt', 'w') as f:
         f.write(str(verix_time) + '\n')
+    # The peak memory of the process (also of Marabou, in it), in KB, for the memory estimates of
+    # runme_distributed.sh (see lib/memory_estimates.py)
+    with open(result_dir + 'maxrss.txt', 'w') as f:
+        f.write(str(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) + '\n')
 
 
 if __name__ == '__main__':
