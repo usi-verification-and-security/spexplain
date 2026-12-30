@@ -203,6 +203,18 @@ function is_cnn_excluded {
     return 1
 }
 
+## CNN jobs that relaxed-features leaves out besides is_cnn_excluded; returns 0 if the job is excluded:
+## Hybrid of cifar and gtsrb from the depth 2, of hours per explanation (more than 6 h for 8 of NS2 in short,
+## 2026-12-30), while all the other ones take minutes
+function is_relaxed_cnn_excluded {
+    local name=$1
+    local family=$2
+    local depth=$3
+    local variant=$4
+
+    [[ $variant == hybrid && $name =~ ^(cifar|gtsrb)$ ]] && (( $depth >= 2 ))
+}
+
 ## Unsat cores of interpolants, in all modes but smoke, besides the experiments of the mode:
 ## 'itp aweak, bstrong; ucore min' (the interpolant is computed in the same run, then reduced)
 ## of heart_attack 50x1, naive and fix-all. They run with OpenSMT (-V opensmt).

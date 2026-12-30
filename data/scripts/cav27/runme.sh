@@ -52,7 +52,7 @@
 ##                  all of them in data/output/cav27/<mode>/table-relaxed.pdf (if pdflatex, tables_relaxed.tex);
 ##                  the outer widths of the non-interval explanations (ours) only of the models of OUTER_FILTER;
 ##                  only the models up to the depth RELAXED_MAX_DEPTH, and the CNN models (ours and SOTA_CNN_TOOLS:
-##                  CORA) up to RELAXED_MAX_CNN_DEPTH;
+##                  CORA) up to RELAXED_MAX_CNN_DEPTH, without the expensive ones of is_relaxed_cnn_excluded (modes.sh);
 ##                  the results per explanation are kept in <STATS_DIR>/<mode>/relaxed/ (until they or
 ##                  relaxed_features.py change)
 ##   archive        rename the results of the mode, so that the next run starts afresh (the directories are made
@@ -1301,6 +1301,7 @@ function relaxed_tasks {
                 experiment=$RELAXED_OURS_EXPERIMENT
                 for variant in ${RELAXED_OURS_VARIANTS[@]}; do
                     is_cnn_excluded $name $family $depth $variant && continue
+                    is_relaxed_cnn_excluded $name $family $depth $variant && continue
                     [[ -n $FILTER && ! $name/$model_id/$variant/$experiment =~ $FILTER ]] && continue
                     phi="$DATA_DIR/explanations/$dir/$variant/$experiment.phi.txt"
                     [[ -s $phi ]] || continue
