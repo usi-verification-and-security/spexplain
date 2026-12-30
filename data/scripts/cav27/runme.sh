@@ -12,13 +12,14 @@
 ##                  with the mode's timeouts and the perturbations epsilon 1, 0.25 and 0.05 (EPSILON_PERCENTS),
 ##                  as jobs of the same kind of queue as run (see verix/verix1.sh), with Marabou built without
 ##                  Gurobi (as in the image docker/cav27/verix):
-##                  data/explanations/<name>/<width>x<depth>/<dataset>/verix/eps{100,25,5}.phi.txt
+##                  data/explanations/<name>/<width>x<depth>/<dataset>/verix/eps{100,25,5}.phi.txt;
+##                  also on the CNN models of the mode (SOTA_CNN_TOOLS in modes.sh), as for ours:
+##                  data/explanations/<name>/cnn/<id>/<dataset>/verix/eps{100,25,5}.phi.txt
 ##   run-cora       as run-verix-plus, for CORA (neuralNetwork/explain, abstract+refine, see cora/cora1.sh):
 ##                  the compiled application on the MATLAB Runtime (CORA_BIN, of cora/build.sh, e.g. in the image
 ##                  docker/cav27/cora, also on CSCS Eiger, see its README.md), or MATLAB:
-##                  data/explanations/<name>/<width>x<depth>/<dataset>/cora/eps{100,25,5}.phi.txt;
-##                  also on the CNN models of the mode (SOTA_CNN_TOOLS in modes.sh), as for ours:
-##                  data/explanations/<name>/cnn/<id>/<dataset>/cora/eps{100,25,5}.phi.txt
+##                  data/explanations/<name>/<width>x<depth>/<dataset>/cora/eps{100,25,5}.phi.txt,
+##                  and data/explanations/<name>/cnn/<id>/<dataset>/cora/eps{100,25,5}.phi.txt
 ##   run-sota       the jobs of all the other tools (the state of the art, SOTA_TOOLS: run-verix-plus and run-cora)
 ##                  in one queue; each tool must be able to run (as for its own action), i.e. both installed in one
 ##                  environment; the images have one tool each (docker/cav27/verix VeriX-plus, docker/cav27/cora
@@ -53,8 +54,8 @@
 ##                  as data/output/cav27/<mode>/table-relaxed_<name>[200|_cnn].{csv,tex} (see table_relaxed.py),
 ##                  all of them in data/output/cav27/<mode>/table-relaxed.pdf (if pdflatex, tables_relaxed.tex);
 ##                  the outer widths of the non-interval explanations (ours) only of the models of OUTER_FILTER;
-##                  only the models up to the depth RELAXED_MAX_DEPTH, and the CNN models (ours and SOTA_CNN_TOOLS:
-##                  CORA) up to RELAXED_MAX_CNN_DEPTH, without the expensive ones of is_relaxed_cnn_excluded (modes.sh);
+##                  only the models up to the depth RELAXED_MAX_DEPTH, and the CNN models (ours and SOTA_CNN_TOOLS)
+##                  up to RELAXED_MAX_CNN_DEPTH, without the expensive ones of is_relaxed_cnn_excluded (modes.sh);
 ##                  the results per explanation are kept in <STATS_DIR>/<mode>/relaxed/ (until they or
 ##                  relaxed_features.py change)
 ##   archive        rename the results of the mode, so that the next run starts afresh (the directories are made
@@ -89,7 +90,7 @@
 ##   naive/guide-all/fix-all/hybrid (smoke: no naive),
 ##   itp_aweak_bstrong; the dataset and the timeouts of the mode, as for the .nnet models.
 ##   The results go to data/explanations/<name>/cnn/<id>/<dataset>/<variant>/.
-##   Of the other tools, those of SOTA_CNN_TOOLS (CORA) run on the same CNN models (variant: the tool).
+##   The other tools (SOTA_CNN_TOOLS: VeriX-plus and CORA) run on the same CNN models (variant: the tool).
 ## The results go to data/explanations/<name>/<width>x<depth>/<dataset>/<variant>/,
 ## e.g. s100_scaled_short. The smaller datasets, the maps of their samples to the original ones
 ## (data/datasets/mode_sample_maps.csv) and their neuron activations are made by make_mode_datasets.py.

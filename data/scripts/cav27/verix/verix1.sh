@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 ## The explanations of VeriX-plus of all samples of a dataset, one at a time with the timeout TIMEOUT_PER each,
 ## the counterpart of run1.sh for VeriX-plus (see runme.sh run-verix-plus).
-## USAGE: ./verix1.sh <model.nnet> <dataset.csv> <epsilon> <experiment>
+## USAGE: ./verix1.sh <model.nnet|model.onnx> <dataset.csv> <epsilon> <experiment>
 ## E.g.:  TIMEOUT_PER=10m ./verix1.sh data/models/mnist/mnist_50x1.nnet data/datasets/mnist/mnist_s100_scaled.csv 1 eps100
-## The networks for VeriX-plus are made from the .nnet, into the directory <experiment>/models/.
+## The networks for VeriX-plus are made from the .nnet or the .onnx (the CNNs), into the directory <experiment>/models/.
 ## The explanations go to data/explanations/<name>/<model>/<dataset>/verix/<experiment>.phi.txt,
 ## and the results of VeriX-plus of each sample to the directory <experiment>/ next to it.
 ## Returns 0 even if some explanations timed out (they are '<null>'), 1 if some failed.
@@ -45,8 +45,12 @@ set_timeout
 ## The exit status of timeout with SIGKILL
 TIMEOUT_KILL_STATUS=$(( 128 + 9 ))
 
-## The benchmark, e.g. mnist
-NAME=$(basename "$(dirname "$MODEL")")
+## The benchmark, e.g. mnist (of data/models/mnist/mnist_50x1.nnet or data/models/mnist/cnn/NS1.onnx)
+if [[ $MODEL == *.onnx ]]; then
+    NAME=$(basename "$(dirname "$(dirname "$MODEL")")")
+else
+    NAME=$(basename "$(dirname "$MODEL")")
+fi
 ## The channels of its images (as BENCHMARKS in verix1.py)
 case $NAME in
 gtsrb|cifar) CHANNELS=3 ;;

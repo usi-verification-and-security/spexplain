@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
-One explanation of VeriX-plus (in VERIX_DIR) of a sample of a dataset, for the fully connected networks of SpEXplAIn.
+One explanation of VeriX-plus (in VERIX_DIR) of a sample of a dataset, for the fully connected networks (.nnet)
+and the CNN (.onnx) models of SpEXplAIn.
 
 Usage
 -----
-  python verix1.py <name> <model.nnet> <dataset.csv> <index> <epsilon> <results dir>
+  python verix1.py <name> <model> <dataset.csv> <index> <epsilon> <results dir>
 
 <name> is the benchmark (see BENCHMARKS) and <index> the sample of the dataset (from 0).
-The model is read from <model>.nnet (see make_model).
+The model is read from <model>.nnet (see make_model) or <model>.onnx (see make_cnn_model).
 Marabou answers each query only by its preprocessing (see check_marabou).
 The results go to <results dir>/<index>/: sat.txt and unsat.txt of VeriX, or robust.txt
 if the network is robust already with all features perturbed (see to_phi.py).
@@ -15,6 +16,7 @@ The indices of VeriX are of the pixels, each with all its channels, or of the fe
 The label is the last column of the dataset.
 """
 
+import copy
 import importlib.abc
 import importlib.util
 import os
@@ -187,6 +189,35 @@ def make_model(model, model_dir, shape):
     return model_path, FC
 
 
+def make_cnn_model(model, model_dir, shape):
+    """As make_model, for a CNN model <model>.onnx (see onnx_to_torch.py): VeriX recognizes CNNs by 'cnn'
+    in the name of the model, it runs the torch model (for the bounds of its traversal order, by auto_LiRPA)
+    on the inputs (N, C, H, W) and the ONNX network on those of the shape of its samples (see input_shape)."""
+    import onnx
+    from onnx_to_torch import check_conversion, onnx_for_verix, onnx_to_torch
+
+    base = os.path.splitext(os.path.basename(model))[0]
+    model_path = os.path.join(model_dir, base + '-cnn')
+
+    layers = onnx_to_torch(model, avg_pool_as_conv=True)
+    in_shape = [d.dim_value for d in onnx.load(model).graph.input[0].type.tensor_type.shape.dim]
+    if in_shape[1:] != [shape[2], shape[0], shape[1]]:
+        raise ValueError(f'{model}: the inputs {in_shape} do not match the samples {shape} (H, W, C)')
+
+    class CNN(torch.nn.Sequential):
+        def __init__(self):
+            super().__init__(*copy.deepcopy(list(layers)))
+
+    # The .pt last, its existence means that both are made
+    if not os.path.exists(model_path + '.pt'):
+        os.makedirs(model_dir, exist_ok=True)
+        check_conversion(model)
+        onnx.save(onnx_for_verix(model), model_path + '.onnx')
+        torch.save(layers.state_dict(), model_path + '.pt')
+
+    return model_path, CNN
+
+
 def main():
     if len(sys.argv) != 7:
         print(__doc__, file=sys.stderr)
@@ -209,9 +240,13 @@ def main():
     result_dir = os.path.join(results_dir, str(index)) + '/'
     os.makedirs(result_dir, exist_ok=True)
 
-    stub_auto_lirpa()
+    is_cnn = model.endswith('.onnx')
+    # auto_LiRPA is needed only for the bounds of the CNNs
+    if not is_cnn:
+        stub_auto_lirpa()
     fail_on_marabou_errors()
-    model_path, model_class = make_model(model, os.path.join(results_dir, 'models'), shape)
+    make = make_cnn_model if is_cnn else make_model
+    model_path, model_class = make(model, os.path.join(results_dir, 'models'), shape)
 
     from VeriX import VeriX
 

@@ -4,7 +4,7 @@
 #   <output_dir>  directory for the CSV tables of the stats and the PDF plots (default: <stats_dir>),
 #                 named performance-plots_<task>_cnn.csv and performance-plots_<plot>.pdf
 # One plot per CNN model family, PAR-2 over the #ReLUs of the models (from data/models/<task>/cnn/manifest.csv).
-# With the other tools that run on the CNN models (runme.sh SOTA_CNN_TOOLS: CORA), at every epsilon, from their CSVs
+# With the other tools that run on the CNN models (runme.sh SOTA_CNN_TOOLS), at every epsilon, from their CSVs
 # in <output_dir> (of runme.sh write_tool_csvs): performance-plots_<task>_cnn_<tool>.csv, with the columns
 # Algorithm, epsilon, model (e.g. NS1), PAR2.
 # Tasks without a stats file (nor results of the tools) and families without results are left out.
