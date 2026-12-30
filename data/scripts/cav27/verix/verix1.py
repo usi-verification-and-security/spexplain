@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-One explanation of VeriX-plus (in VERIX_DIR) of a sample of a dataset, as in the original experiments
-(their scripts mnist2.py, gtsrb2.py and heart_attack50.py, merged), for the fully connected networks of SpEXplAIn.
+One explanation of VeriX-plus (in VERIX_DIR) of a sample of a dataset, for the fully connected networks of SpEXplAIn.
 
 Usage
 -----
@@ -9,6 +8,7 @@ Usage
 
 <name> is the benchmark (see BENCHMARKS) and <index> the sample of the dataset (from 0).
 The model is read from <model>.nnet (see make_model).
+Marabou answers each query only by its preprocessing (see check_marabou).
 The results go to <results dir>/<index>/: sat.txt and unsat.txt of VeriX, or robust.txt
 if the network is robust already with all features perturbed (see to_phi.py).
 The indices of VeriX are of the pixels, each with all its channels, or of the features of tabular data.
@@ -40,14 +40,17 @@ BENCHMARKS = {
     'gtsrb': ('gtsrb', 3),
 }
 
-# The original experiments traversed the features in the random order (with the seed 0 of VeriX)
-ORDER = os.environ.get('VERIX_ORDER', 'random')
+# The traversal order of the features (ORDER: bounds, saliency or random) and the procedure that goes through them
+# in that order (PROCEDURE: sequential, binary-search or QuickXplain): the order of the bounds with binary search is
+# the fastest configuration of the VeriX-plus paper (Table 1); VERIX_ORDER=random: the random order, with the seed 0
+# of VeriX
+ORDER = os.environ.get('VERIX_ORDER', 'bounds')
 PROCEDURE = 'binary-search'
 
 
 def input_shape(verix_dataset, n_features, channels):
     """The shape of a sample for VeriX, without the batch dimension: the images are square,
-    the tabular samples are (<features>, 1, 1), as in the original experiments."""
+    the tabular samples are (<features>, 1, 1)."""
     if verix_dataset == 'tabular':
         return (n_features, 1, 1)
     size = int(round(np.sqrt(n_features // channels)))
@@ -97,6 +100,17 @@ def stub_auto_lirpa():
         sys.meta_path.insert(0, _StubFinder())
 
 
+def check_marabou():
+    """Marabou must be built without Gurobi: VeriX-plus solves each query by its MILP encoding (solveWithMILP),
+    which then answers 'sat' unless the preprocessing of Marabou (bound tightening) refutes the query;
+    built with Gurobi, the queries would be solved by Gurobi."""
+    from maraboupy import MarabouCore
+
+    with open(MarabouCore.__file__, 'rb') as f:
+        if b'libgurobi' in f.read():
+            raise RuntimeError(f'Marabou ({MarabouCore.__file__}) is built with Gurobi')
+
+
 def fail_on_marabou_errors():
     """VeriX treats only 'sat' and 'TIMEOUT' as not robust, it would take an error of Marabou as robust;
     make it fail instead."""
@@ -118,7 +132,7 @@ def make_model(model, model_dir, shape):
     of its traversal order), and it recognizes fully connected networks by 'fc' in the name of the model.
     Both are made from the .nnet (some .pth differ from it, e.g. mnist_200x9), with the inputs in the order
     of VeriX (see interleaved_order) and of the shape of its samples (see input_shape),
-    as the models of the original experiments (e.g. mnist_50x1_marabou-fc).
+    named as, e.g., mnist_50x1_marabou-fc.
     The ONNX network is converted from the .nnet (see nnet_to_onnx.py), not read from an existing .onnx,
     which may be another conversion (e.g. those of loan)."""
     import onnx
@@ -201,6 +215,8 @@ def main():
 
     from VeriX import VeriX
 
+    check_marabou()
+
     verix_tick = time.time()
 
     verix = VeriX(
@@ -226,7 +242,6 @@ def main():
         # the tabular samples before writing the explanation; it does not affect the explanation
         verix.compute_explanation(
             procedure=PROCEDURE,
-            use_confidence_ranking=True,
             epsilon=epsilon,
             plot_explanation=(verix_dataset != 'tabular'),
         )

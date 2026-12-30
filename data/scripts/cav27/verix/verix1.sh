@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 ## The explanations of VeriX-plus of all samples of a dataset, one at a time with the timeout TIMEOUT_PER each,
-## as in the original experiments; the counterpart of run1.sh for VeriX-plus (see runme.sh run-verix-plus).
+## the counterpart of run1.sh for VeriX-plus (see runme.sh run-verix-plus).
 ## USAGE: ./verix1.sh <model.nnet> <dataset.csv> <epsilon> <experiment>
 ## E.g.:  TIMEOUT_PER=10m ./verix1.sh data/models/mnist/mnist_50x1.nnet data/datasets/mnist/mnist_s100_scaled.csv 1 eps100
 ## The networks for VeriX-plus are made from the .nnet, into the directory <experiment>/models/.
@@ -11,7 +11,7 @@
 ## Env. variables:
 ##   TIMEOUT_PER   the timeout per explanation (as of the command timeout)
 ##   VERIX_DIR     VeriX-plus (default: ~/VeriX-plus)
-##   VERIX_ORDER   the traversal order (default: random, see verix1.py)
+##   VERIX_ORDER   the traversal order (default: bounds, see verix1.py)
 ##   VERIX_PYTHON  the Python of VeriX-plus (default: $VERIX_DIR/venv/bin/python)
 
 VERIX_SCRIPTS_DIR=$(dirname "$(realpath "$0")")
@@ -80,7 +80,8 @@ for (( idx=0; idx < $n_samples; ++idx )); do
     esac
 done
 
-python3 "$VERIX_SCRIPTS_DIR/to_phi.py" "$DATASET" $EPSILON "$RESULTS_DIR" $CHANNELS >"$OUTPUT_DIR/$EXPERIMENT.phi.txt" || exit $?
+## The Python of VeriX-plus also for to_phi.py (only the standard library), the only Python e.g. in its image
+"$VERIX_PYTHON" "$VERIX_SCRIPTS_DIR/to_phi.py" "$DATASET" $EPSILON "$RESULTS_DIR" $CHANNELS >"$OUTPUT_DIR/$EXPERIMENT.phi.txt" || exit $?
 
 printf "%s: %d explanations, %d timeouts, %d failed\n" "$OUTPUT_DIR/$EXPERIMENT.phi.txt" $n_samples $n_timeouts $n_failed
 

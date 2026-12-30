@@ -10,8 +10,8 @@
 ##   run            run the experiments of the mode
 ##   run-verix-plus run VeriX-plus on the mode's models and datasets (SOTA_NAMES in modes.sh: all),
 ##                  with the mode's timeouts and the perturbations epsilon 1, 0.25 and 0.05 (EPSILON_PERCENTS),
-##                  as jobs of the same kind of queue as run (see verix/verix1.sh), configured as the original
-##                  experiments: the random traversal, Marabou without Gurobi (as in the image docker/tacas27):
+##                  as jobs of the same kind of queue as run (see verix/verix1.sh), with Marabou built without
+##                  Gurobi (as in the image docker/cav27/verix):
 ##                  data/explanations/<name>/<width>x<depth>/<dataset>/verix/eps{100,25,5}.phi.txt
 ##   run-cora       as run-verix-plus, for CORA (neuralNetwork/explain, abstract+refine, see cora/cora1.sh):
 ##                  the compiled application on the MATLAB Runtime (CORA_BIN, of cora/build.sh, e.g. in the image
@@ -20,7 +20,9 @@
 ##                  also on the CNN models of the mode (SOTA_CNN_TOOLS in modes.sh), as for ours:
 ##                  data/explanations/<name>/cnn/<id>/<dataset>/cora/eps{100,25,5}.phi.txt
 ##   run-sota       the jobs of all the other tools (the state of the art, SOTA_TOOLS: run-verix-plus and run-cora)
-##                  in one queue; each tool must be able to run (as for its own action)
+##                  in one queue; each tool must be able to run (as for its own action), i.e. both installed in one
+##                  environment; the images have one tool each (docker/cav27/verix VeriX-plus, docker/cav27/cora
+##                  CORA): with them, run run-verix-plus and run-cora each in its own image
 ##   collect-stats  collect the stats of the mode's finished experiments with collect_stats.sh,
 ##                  one file per benchmark (50x and 200x): <STATS_DIR>/<mode>/<name>.txt,
 ##                  and of the CNN models: <STATS_DIR>/<mode>/<name>_cnn.txt;
@@ -129,8 +131,8 @@
 ##                     (default: venv/bin/python of the repository, see requirements.txt)
 ##   DRY_RUN=1         same as -n
 ##   VERIX_DIR         run-verix-plus: VeriX-plus (default: ~/VeriX-plus)
-##   VERIX_ORDER       run-verix-plus: the traversal order of VeriX-plus (default: random,
-##                     as in the original experiments; e.g. bounds)
+##   VERIX_ORDER       run-verix-plus: the traversal order of VeriX-plus (default: bounds, as the fastest
+##                     configuration of its paper; e.g. random, with the seed 0 of VeriX)
 ##   CORA_BIN          run-cora: the compiled CORA application, run_cora_explain_dataset.sh (set in its image;
 ##                     default: docker/cav27/cora/cora_explain/run_cora_explain_dataset.sh of cora/build.sh
 ##                     if it exists; if set empty, MATLAB runs CORA, which is meant for debugging single jobs)
@@ -554,7 +556,7 @@ if (( ${#ACTION_TOOLS[@]} )); then
     printf "Benchmarks:  %s\n" "${SOTA_NAMES[*]}"
     printf "Epsilons:    %s\n" "${SOTA_EPSILONS[*]}"
     ## The default as in verix/verix1.py
-    [[ " ${ACTION_TOOLS[*]} " == *" verix "* ]] && printf "Order:       %s\n" "${VERIX_ORDER:-random}"
+    [[ " ${ACTION_TOOLS[*]} " == *" verix "* ]] && printf "Order:       %s\n" "${VERIX_ORDER:-bounds}"
 else
     printf "Experiments: %s\n" "$EXPERIMENTS_SPEC"
     printf "Variants:    %s\n" "$VARIANTS_SPEC"
@@ -1004,12 +1006,12 @@ function action_collect_stats {
 
 ## Plots the stats of collect-stats with plot_fc_stats.py and plot_cnn_stats.py
 ## Writes the CSVs of the run times of the other tool (run-verix-plus or run-cora) of the mode into <output dir>,
-## as produce_csv.py of the original experiments of VeriX-plus: fig-8_comparison-plots_<name>_<tool>.csv (50x models)
+## for plot_compare_with_sota.py: fig-8_comparison-plots_<name>_<tool>.csv (50x models)
 ## and fig-8_comparison-plots_<name>200_<tool>.csv (200x), with the columns Algorithm,epsilon,layers,PAR2:
 ## the average PAR-2 of the samples per epsilon (e.g. 5%) and model depth (layers, from 1).
 ## The time of a sample is its time.txt of verix/verix1.py (cora/cora1.sh); a sample without it (a timeout or a
 ## failure), or with at least the timeout per explanation of the mode, counts as twice the timeout.
-## The algorithm is IR for verix, i.e. the random traversal order, as run-verix-plus, and CORA for cora.
+## The algorithm is the name of the tool (SOTA_TOOL_LABELS: VeriX+, CORA).
 ## Of a tool of SOTA_CNN_TOOLS, also of the CNN models: fig-9_CNN_performance-plots_<name>_cnn_<tool>.csv, with the
 ## columns Algorithm,epsilon,model,PAR2 (model: the id, e.g. NS1; for plot_cnn_stats.py).
 ## The models without the results of the tool are left out. Prints the written CSVs (only them with -n).
@@ -1017,8 +1019,7 @@ function action_collect_stats {
 function write_tool_csvs {
     local output_dir="$1"
     local tool=$2
-    local algorithm=IR
-    [[ $tool == cora ]] && algorithm=CORA
+    local algorithm=${SOTA_TOOL_LABELS[$tool]}
     local width i name timeout_secs dataset n_samples depth vidx experiment results_dir csv rows par2
     local fidx family model_id
     for width in ${WIDTHS[@]}; do
@@ -1515,24 +1516,24 @@ function action_relaxed_features {
 ########################################################################
 ## run-verix-plus
 
-## Returns 1 unless VeriX-plus can run as in the original experiments: installed, with Marabou without Gurobi
+## Returns 1 unless VeriX-plus can run: installed, with Marabou built without Gurobi (see verix/verix1.py)
 function check_verix {
     local verix_dir=${VERIX_DIR:-$HOME/VeriX-plus}
     local python=${VERIX_PYTHON:-$verix_dir/venv/bin/python}
 
     [[ -r $verix_dir/VeriX.py && -x $python ]] || {
-        printf "VeriX-plus not found in %s (with %s), see the image docker/tacas27.\n" "$verix_dir" "$python" >&2
+        printf "VeriX-plus not found in %s (with %s), see the image docker/cav27/verix.\n" "$verix_dir" "$python" >&2
         return 1
     }
 
-    ## With Gurobi, Marabou would solve the queries, which the original experiments did not
+    ## With Gurobi, Marabou would solve the queries by Gurobi, not only by its preprocessing
     local marabou_core=("$verix_dir"/Marabou/maraboupy/MarabouCore*.so)
     [[ -r ${marabou_core[0]} ]] || {
         printf "Marabou of VeriX-plus not found: %s\n" "${marabou_core[0]}" >&2
         return 1
     }
     ldd "${marabou_core[0]}" 2>/dev/null | grep -q libgurobi && {
-        printf "Marabou of VeriX-plus is built with Gurobi, unlike in the original experiments: %s\n" "${marabou_core[0]}" >&2
+        printf "Marabou of VeriX-plus is built with Gurobi (see verix/verix1.py): %s\n" "${marabou_core[0]}" >&2
         return 1
     }
 

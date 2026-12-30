@@ -69,10 +69,9 @@ ours_itp = ['weak']  # any of 'weaker', 'weak', 'mid', 'strong', 'stronger'
 # Only the model depths in shown_depths(task) (plotting_utils.py) are plotted
 
 # The tools: CSV columns are Algorithm, epsilon, layers (the model depth, from 1), PAR2 (as write_tool_csvs of
-# runme.sh). Of VeriX+, only the IR algorithm is shown, i.e. the random traversal order, as run-verix-plus (the
-# original experiments); of CORA, CORA. The legend does not name the algorithm. One line style per epsilon, as of
-# ours (tool_line_style in plotting_utils.py). Tool -> (its name, its algorithm), in the order of the legend.
-tools = {'verix': ('VeriX+', 'IR'), 'cora': ('CORA', 'CORA')}
+# runme.sh), the algorithm is the name of the tool. One line style per epsilon, as of ours (tool_line_style in
+# plotting_utils.py). Tool -> its name, in the order of the legend.
+tools = {'verix': 'VeriX+', 'cora': 'CORA'}
 
 
 def read_ours(task, width):
@@ -100,14 +99,14 @@ def read_ours(task, width):
 
 
 def read_tool(task, suffix, tool):
-    name, algorithm = tools[tool]
+    name = tools[tool]
     path = os.path.join(tools_dir, f'{output_prefix}{task}{suffix}_{tool}.csv')
     if not os.path.exists(path):
         print(f"Warning: {path} not found, no {name} data for {task}")
         return None
     data = pd.read_csv(path)
     data['PAR2'] = pd.to_numeric(data['PAR2'], errors='coerce')
-    data = data[(data['Algorithm'] == algorithm)
+    data = data[(data['Algorithm'] == name)
                 & pd.to_numeric(data['layers'], errors='coerce').isin(shown_depths(task))].copy()
     if not len(data):
         return None
@@ -153,7 +152,7 @@ for (layout, (tasks, n_rows)), (family, (width, suffix)) in (
             if data is None:
                 continue
             for epsilon, group in data.groupby('epsilon', sort=False):
-                label = tools[tool][0] + epsilon_label_suffix(epsilon)
+                label = tools[tool] + epsilon_label_suffix(epsilon)
                 legend_ranks[label] = (len(ours_methods) + tidx, 0, epsilon_order.index(epsilon))
                 ax.plot(group['layers'] * n_relus, group['PAR2'], label=label, **tool_line_style(tool, epsilon))
             layers |= set(data['layers'].dropna().astype(int))
