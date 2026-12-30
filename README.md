@@ -402,6 +402,10 @@ which may differ between the files
 (e.g., `fix-all/itp_eps5.phi.txt` and `guide-all/itp_eps25.phi.txt`
 result in `fix-all (ε=5%)` and `guide-all (ε=25%)`);
 the explanations `<null>` are omitted but still labelled.
+The outlines lie inside the regions, stacked inward where they (nearly) coincide; equal regions share an entry
+of the legend (e.g., `fix-all = hybrid`).
+The options `--colors`, `--line-styles` and `--markers` set the colors, line styles and markers of the explanations
+(see `-h`).
 The axes are labelled by the names of the features (see `--visualization-domains`),
 and with `--visualization-domains`, they show the values in the real units.
 With the option `--model <nn_model_fn>`, the plot also shows the decision regions of the classifier

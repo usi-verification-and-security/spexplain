@@ -244,6 +244,16 @@ def make_parser():
     parser.add_argument('--labels', metavar='<label>[,<label>]...',
                         help='labels of the explanations (default: from their paths without the common parts '
                              'and the default names, with the epsilon of a name ending with eps<percent>)')
+    parser.add_argument('--colors', metavar='<color>[,<color>]...',
+                        help='colors of the explanations, only for fspace: names or codes of matplotlib, or numbers '
+                             'of the default colors from 1 (red, darkorange, green, blue, purple, cyan); an empty or '
+                             'missing one is the next default color not given to another explanation')
+    parser.add_argument('--line-styles', metavar='<style>[,<style>]...',
+                        help='line styles of the explanations, only for fspace: solid, dashed, dotted, dashdot, or '
+                             'their numbers from 1; an empty or missing one is solid')
+    parser.add_argument('--markers', metavar='<marker>[,<marker>]...',
+                        help='markers of the explanations at their vertices (hollow), only for fspace: codes of '
+                             'matplotlib (e.g. o, ^, v, x); an empty or missing one is none')
     parser.add_argument('--samples-only', action='store_true',
                         help='visualize the samples and ignore the explanations (only for visualization techniques)')
     parser.add_argument('--exclude-samples', action='store_true',
@@ -421,6 +431,16 @@ def main(args):
     if fspace_visualization:
         # The names from the dataset, unless given by the domains
         visualization_config.names = domains.names if domains else dataset.feature_names
+    if not (fspace_visualization and not use_samples_only):
+        if opts.colors is not None:
+            warn('Option --colors is ignored without the visualization fspace of explanations')
+        if opts.line_styles is not None:
+            warn('Option --line-styles is ignored without the visualization fspace of explanations')
+        if opts.markers is not None:
+            warn('Option --markers is ignored without the visualization fspace of explanations')
+    else:
+        visualization_config.colors, visualization_config.line_styles, visualization_config.markers = fspace.styles(
+            opts.colors, opts.line_styles, opts.markers, len(explanations_files), warn)
 
     if not fspace_visualization and opts.class_labels is not None:
         warn('Option --class-labels is ignored without the visualization fspace')
