@@ -1316,12 +1316,14 @@ function relaxed_tasks {
     done
 }
 
-## Whether the cache file of relaxed_features.py is newer than the explanations and the script
+## Whether the cache file of relaxed_features.py is newer than the explanations and the script, with a line per
+## explanation (one lost in assembling it is redone)
 function relaxed_cached {
     local phi="$1"
     local cache="$2"
 
-    [[ -s $cache && $cache -nt $phi && $cache -nt $SCRIPTS_DIR/cav27/lib/relaxed_features.py ]]
+    [[ -s $cache && $cache -nt $phi && $cache -nt $SCRIPTS_DIR/cav27/lib/relaxed_features.py ]] &&
+        (( $(wc -l <"$cache") == $(grep -c . "$phi") ))
 }
 export -f relaxed_cached
 
@@ -1375,9 +1377,10 @@ function relaxed_assemble {
     ## Via a new file (see new_file_for)
     local tmp
     tmp=$(new_file_for "$cache") || return 1
+    ## Checked by the lines: the status of the loop is only of its last cat (one failed in long, 2026-12-31)
     for (( k = 1; k <= $n; k++ )); do
         cat "$parts/$k.txt"
-    done >>"$tmp" || {
+    done >>"$tmp" && (( $(wc -l <"$tmp") == $n )) || {
         rm -f "$tmp"
         return 1
     }
