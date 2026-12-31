@@ -215,6 +215,11 @@ function is_cnn_excluded {
     ## S and AB only in long and full
     [[ $family == S || $family == AB ]] && [[ $MODE != long && $MODE != full ]] && return 0
 
+    ## VeriX-plus, in all modes: the models deeper than 2, where it completes no sample; the bounds of its traversal
+    ## order alone exceed the timeout or the memory limit (MEMOUT_PER) on every model of depth 2 and deeper (single
+    ## samples, 2026-12-31)
+    [[ $variant == verix ]] && (( $depth > 2 )) && return 0
+
     ## In smoke, short and long: the models deeper than the first one of the family where the variant completes no
     ## sample (in long, 2026-12-31), as in is_excluded
     [[ $MODE == full ]] && return 1
