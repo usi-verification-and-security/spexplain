@@ -148,6 +148,8 @@
 ##                     short and smoke 4)
 ##   RELAXED_MAX_CNN_DEPTH
 ##                     relaxed-features: the largest depth of the CNN models (default by the mode: smoke 1, else 2)
+##   RELAXED_MEMFREE   relaxed-features: start a job only with this much memory free, and put the youngest one back
+##                     to the queue below its half (GNU parallel --memfree; default: 16G)
 ##   WRAPPER           if set, submit this script through it (e.g. sbatch.sh) instead of running it;
 ##                     runme_distributed.sh submits a whole mode as batches of whole models that fill the nodes
 
@@ -1433,8 +1435,13 @@ function action_relaxed_features {
 
     ## The tables are written also if some explanation files failed, without them
     local failed=0
-    [[ $TABLES_ONLY == 1 ]] ||
-        parallel --jobs $SLOTS --colsep '\t' --halt never relaxed_one {1} {2} {3} {4} {5} {6} {7} <"$todo" || failed=1
+    [[ $TABLES_ONLY == 1 ]] || {
+        ## One thread of the linear algebra per job (by default as many as the CPUs, in each job); the analysis of
+        ## a large explanation takes GBs (dense matrices), hence the memory bound
+        OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+        parallel --jobs $SLOTS --memfree ${RELAXED_MEMFREE:-16G} --colsep '\t' --halt never \
+            relaxed_one {1} {2} {3} {4} {5} {6} {7} <"$todo" || failed=1
+    }
     ## The cache files of the explanation files with all their parts (also of a stopped run, for --tables-only),
     ## then without the parts
     local n_left=0
