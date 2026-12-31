@@ -199,6 +199,21 @@ python data/datasets/adult/preprocess.py
 
 It takes about 15 seconds and prints the numbers of this report. `adult.csv` is only downloaded if it does not exist, and is never overwritten.
 
+## Sample files
+
+`adult_s100_scaled.csv` has 100 random points of the test data (seed 42), with 30 of class 1. The smaller files are random subsets of it, made as for the other datasets:
+
+| File | Points | Content |
+|---|--:|---|
+| `adult_s100_scaled.csv` | 100 | random test points with distinct inputs |
+| `adult_s100_scaled_long.csv` | 20 | the points of `_short`, then 12 others |
+| `adult_s100_scaled_short.csv` | 8 | |
+| `adult_s100_scaled_smoke.csv` | 1 | |
+
+- None of the 100 inputs occurs in the training or validation data.
+- `data/datasets/mode_sample_maps.csv` maps the points of the smaller files to those of `adult_s100_scaled.csv` (both counted from 1).
+- `data/scripts/models/sample_adult.py` creates the first file, `make_mode_datasets.py` of the branch `cav27` the others, with `adult` appended to its `BENCHMARKS`.
+
 # Networks
 
 24 fully connected ReLU networks with a single output, trained in December 2026 on the scaled dataset above. The procedure is that of obesity, except for the batch size, the weight decay and the maximum number of epochs.
@@ -303,6 +318,17 @@ All networks are in `data/models/adult`, each in three formats:
 | `.onnx` | `python_scripts/convert_pth_to_onnx.py`; opset 15, batch size 1 |
 
 The formats were compared on all 45,175 points. The outputs differ by at most 4e-05 (`.onnx`) and 2e-04 (`.nnet`), which is rounding. The predicted classes of `.pth` and `.nnet` are the same with one exception: for 50x10, they disagree on row 25916 of the training file (counting from 0), where the output is 0 up to 1e-6. Avoid this point as a sample for 50x10.
+
+## Neuron activations
+
+`data/neuron_activations/adult` contains, for each network and each sample file, the neurons whose activation is the same in the sample and in a counterexample. They were computed as for the other datasets: PGD with a perturbation of at most 0.3 per feature.
+
+- 2318 of the 2400 pairs of a network and a sample of `adult_s100_scaled.csv` have activations. For the other 82, no counterexample was found, so they are left out of the files. Two samples account for 44 of them: 57, which has none in any network, and 22, which has one in only 4 networks.
+- On average, 74% of the neurons of a network do not change.
+
+```sh
+PYTHONPATH=. python python_scripts/adversarial/activation_diff.py adult
+```
 
 ## Reproducing the networks
 
