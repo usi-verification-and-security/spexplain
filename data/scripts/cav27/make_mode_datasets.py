@@ -41,19 +41,23 @@ SEED = 2027
 ## changes none of the other datasets
 LONG_EXTRA_SEED = 2028
 
-BENCHMARKS = ['heart_attack', 'obesity', 'loan', 'mnist', 'cifar', 'gtsrb']
+## adult replaced loan, which is no longer used, but stays here (and adult last): the random samples of every
+## benchmark depend on those of the benchmarks before it
+BENCHMARKS = ['heart_attack', 'obesity', 'loan', 'mnist', 'cifar', 'gtsrb', 'adult']
 
 ## Samples (1-based) that every mode dataset of the benchmark must contain
 IMPORTANT = {
     'heart_attack': [98, 63, 84, 55, 21, 90],
     'loan': [8, 70],
     'mnist': [1, 7],
+    'adult': [98, 88, 67],
 }
 ## The smoke test needs only these of them
 IMPORTANT_SMOKE = {
     'heart_attack': IMPORTANT['heart_attack'],
     'loan': IMPORTANT['loan'],
     'mnist': [1],
+    'adult': IMPORTANT['adult'],
 }
 
 SHORT_SIZE = 8
