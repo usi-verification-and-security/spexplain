@@ -1,0 +1,272 @@
+{
+  "dataset": "UCI Adult",
+  "source": "https://archive.ics.uci.edu/static/public/2/data.csv",
+  "doi": "10.24432/C5XW20",
+  "sha256": "26b38f8623766396e2ba0d1a235a283db8ed993cc32bf32fc8aab09708c3bdf2",
+  "seed": 42,
+  "feature_order": [
+    "age",
+    "workclass",
+    "education-num",
+    "marital-status",
+    "occupation",
+    "relationship",
+    "race",
+    "sex",
+    "capital-gain",
+    "capital-loss",
+    "hours-per-week",
+    "native-country"
+  ],
+  "input_dimension": 12,
+  "target": {
+    "name": "income",
+    "mapping": {
+      "<=50K": 0,
+      ">50K": 1
+    }
+  },
+  "transformation": "numerical/ordinal: x -> clip (if set) -> log1p (if set) -> (x - scale_min) / (scale_max - scale_min) -> clip to [0, 1]; scale_min and scale_max are after log1p. categorical: mapping",
+  "inverse": "x = scaled * (scale_max - scale_min) + scale_min, then expm1 if log1p",
+  "features": {
+    "age": {
+      "type": "numerical",
+      "clip": [
+        17.0,
+        73.0
+      ],
+      "log1p": false,
+      "scale_min": 17.0,
+      "scale_max": 73.0
+    },
+    "workclass": {
+      "type": "nominal",
+      "mapping": {
+        "Without-pay": 0.0,
+        "Private": 0.16666666666666666,
+        "State-gov": 0.3333333333333333,
+        "Self-emp-not-inc": 0.5,
+        "Local-gov": 0.6666666666666666,
+        "Federal-gov": 0.8333333333333334,
+        "Self-emp-inc": 1.0
+      },
+      "train_positive_rate": {
+        "Without-pay": 0.14285714285714285,
+        "Private": 0.21871632397948187,
+        "State-gov": 0.26768781911013856,
+        "Self-emp-not-inc": 0.27018980275400073,
+        "Local-gov": 0.2914923291492329,
+        "Federal-gov": 0.38629592850049654,
+        "Self-emp-inc": 0.550251256281407
+      },
+      "train_count": {
+        "Without-pay": 14,
+        "Private": 23199,
+        "State-gov": 1371,
+        "Self-emp-not-inc": 2687,
+        "Local-gov": 2151,
+        "Federal-gov": 1007,
+        "Self-emp-inc": 1194
+      }
+    },
+    "education-num": {
+      "type": "ordinal",
+      "clip": null,
+      "log1p": false,
+      "scale_min": 1.0,
+      "scale_max": 16.0
+    },
+    "marital-status": {
+      "type": "nominal",
+      "mapping": {
+        "Never-married": 0.0,
+        "Separated": 0.16666666666666666,
+        "Widowed": 0.3333333333333333,
+        "Divorced": 0.5,
+        "Married-spouse-absent": 0.6666666666666666,
+        "Married-AF-spouse": 0.8333333333333334,
+        "Married-civ-spouse": 1.0
+      },
+      "train_positive_rate": {
+        "Never-married": 0.04671417260490895,
+        "Separated": 0.07250755287009064,
+        "Widowed": 0.08879023307436182,
+        "Divorced": 0.10085547050877983,
+        "Married-spouse-absent": 0.10554089709762533,
+        "Married-AF-spouse": 0.4166666666666667,
+        "Married-civ-spouse": 0.4546684709066306
+      },
+      "train_count": {
+        "Never-married": 10104,
+        "Separated": 993,
+        "Widowed": 901,
+        "Divorced": 4442,
+        "Married-spouse-absent": 379,
+        "Married-AF-spouse": 24,
+        "Married-civ-spouse": 14780
+      }
+    },
+    "occupation": {
+      "type": "nominal",
+      "mapping": {
+        "Priv-house-serv": 0.0,
+        "Other-service": 0.07692307692307693,
+        "Handlers-cleaners": 0.15384615384615385,
+        "Farming-fishing": 0.23076923076923078,
+        "Machine-op-inspct": 0.3076923076923077,
+        "Adm-clerical": 0.38461538461538464,
+        "Transport-moving": 0.46153846153846156,
+        "Craft-repair": 0.5384615384615384,
+        "Sales": 0.6153846153846154,
+        "Tech-support": 0.6923076923076923,
+        "Armed-Forces": 0.7692307692307693,
+        "Protective-serv": 0.8461538461538461,
+        "Prof-specialty": 0.9230769230769231,
+        "Exec-managerial": 1.0
+      },
+      "train_positive_rate": {
+        "Priv-house-serv": 0.011904761904761904,
+        "Other-service": 0.03882352941176471,
+        "Handlers-cleaners": 0.06550522648083623,
+        "Farming-fishing": 0.11242603550295859,
+        "Machine-op-inspct": 0.12216320618058908,
+        "Adm-clerical": 0.13113034356150013,
+        "Transport-moving": 0.20627261761158022,
+        "Craft-repair": 0.22821376986037553,
+        "Sales": 0.26984950700570837,
+        "Tech-support": 0.2886178861788618,
+        "Armed-Forces": 0.3076923076923077,
+        "Protective-serv": 0.31689088191330345,
+        "Prof-specialty": 0.4521174205967276,
+        "Exec-managerial": 0.48134152102031175
+      },
+      "train_count": {
+        "Priv-house-serv": 168,
+        "Other-service": 3400,
+        "Handlers-cleaners": 1435,
+        "Farming-fishing": 1014,
+        "Machine-op-inspct": 2071,
+        "Adm-clerical": 3813,
+        "Transport-moving": 1658,
+        "Craft-repair": 4154,
+        "Sales": 3854,
+        "Tech-support": 984,
+        "Armed-Forces": 13,
+        "Protective-serv": 669,
+        "Prof-specialty": 4156,
+        "Exec-managerial": 4234
+      }
+    },
+    "relationship": {
+      "type": "nominal",
+      "mapping": {
+        "Own-child": 0.0,
+        "Other-relative": 0.2,
+        "Unmarried": 0.4,
+        "Not-in-family": 0.6,
+        "Husband": 0.8,
+        "Wife": 1.0
+      },
+      "train_positive_rate": {
+        "Own-child": 0.015772179627601315,
+        "Other-relative": 0.03676470588235294,
+        "Unmarried": 0.060954063604240286,
+        "Not-in-family": 0.1029773622047244,
+        "Husband": 0.45650347513938744,
+        "Wife": 0.4795164539959704
+      },
+      "train_count": {
+        "Own-child": 4565,
+        "Other-relative": 952,
+        "Unmarried": 3396,
+        "Not-in-family": 8128,
+        "Husband": 13093,
+        "Wife": 1489
+      }
+    },
+    "race": {
+      "type": "nominal",
+      "mapping": {
+        "Black": 0.0,
+        "Amer-Indian-Eskimo": 0.25,
+        "Other": 0.5,
+        "White": 0.75,
+        "Asian-Pac-Islander": 1.0
+      },
+      "train_positive_rate": {
+        "Black": 0.12138533960995293,
+        "Amer-Indian-Eskimo": 0.1238390092879257,
+        "Other": 0.14285714285714285,
+        "White": 0.26344619683099885,
+        "Asian-Pac-Islander": 0.2727272727272727
+      },
+      "train_count": {
+        "Black": 2974,
+        "Amer-Indian-Eskimo": 323,
+        "Other": 245,
+        "White": 27201,
+        "Asian-Pac-Islander": 880
+      }
+    },
+    "sex": {
+      "type": "binary",
+      "mapping": {
+        "Female": 0.0,
+        "Male": 1.0
+      }
+    },
+    "capital-gain": {
+      "type": "numerical",
+      "clip": null,
+      "log1p": true,
+      "scale_min": 0.0,
+      "scale_max": 11.512925464970229
+    },
+    "capital-loss": {
+      "type": "numerical",
+      "clip": null,
+      "log1p": true,
+      "scale_min": 0.0,
+      "scale_max": 8.379539026117442
+    },
+    "hours-per-week": {
+      "type": "numerical",
+      "clip": [
+        10.0,
+        80.0
+      ],
+      "log1p": false,
+      "scale_min": 10.0,
+      "scale_max": 80.0
+    },
+    "native-country": {
+      "type": "binary",
+      "mapping": {
+        "Other": 0.0,
+        "United-States": 1.0
+      }
+    }
+  },
+  "class_weights": {
+    "0": 0.6648795256717548,
+    "1": 2.016258607498087
+  },
+  "pos_weight": 3.0325172149961745,
+  "splits": {
+    "train": {
+      "rows": 31623,
+      "class_0": 23781,
+      "class_1": 7842
+    },
+    "val": {
+      "rows": 6776,
+      "class_0": 5096,
+      "class_1": 1680
+    },
+    "test": {
+      "rows": 6776,
+      "class_0": 5096,
+      "class_1": 1680
+    }
+  }
+}

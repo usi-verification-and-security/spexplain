@@ -64,7 +64,7 @@ def load_model(path):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    parser.add_argument("task", choices=["cifar", "gtsrb", "heart_attack", "mnist", "obesity"])
+    parser.add_argument("task", choices=["adult", "cifar", "gtsrb", "heart_attack", "mnist", "obesity"])
     parser.add_argument("--hidden-sizes", type=int, nargs="+", default=[50, 200])
     parser.add_argument("--num-layers", type=int, nargs="+", default=[*range(1, 11), 12, 14],
                         help="numbers of hidden layers")
