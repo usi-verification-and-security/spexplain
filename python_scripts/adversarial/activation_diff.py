@@ -141,11 +141,6 @@ def compute_activation_changes(pytorchFile, samples_file, activations_changes_fi
     # The samples are appended below
     open(activations_changes_file, "w").close()
 
-    if model_task in ["heart_attack"]:
-        binary_classifier = True
-    else:
-        binary_classifier = False
-
     checkpoint = torch.load(pytorchFile, map_location=torch.device('cpu'))
 
     # Extract hyperparameters from checkpoint
@@ -170,6 +165,9 @@ def compute_activation_changes(pytorchFile, samples_file, activations_changes_fi
     print(f"Hidden Size: {hidden_size}")
     print(f"Number of Layers: {num_layers}")
     print(f"Number of Classes: {num_classes}")
+
+    # A binary classifier has a single output (e.g. heart_attack, adult), positive for the class 1
+    binary_classifier = num_classes == 1
     print("==============================\n")
 
     model = FCNet(input_dim, hidden_size=hidden_size,
