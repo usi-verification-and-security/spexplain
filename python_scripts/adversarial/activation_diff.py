@@ -138,7 +138,7 @@ def compute_activation_changes(pytorchFile, samples_file, activations_changes_fi
     (per hidden layer, each list terminated by 0) into activations_changes_file.
 
     Args:
-        model_task : "mnist", "cifar", "gtsrb", "heart_attack", "obesity" (determines the PGD parameters)
+        model_task : "adult", "mnist", "cifar", "gtsrb", "heart_attack", "obesity" (determines the PGD parameters)
         scaled     : whether the inputs are scaled to [0,1]
 
     The counterfactuals are searched with the cross-entropy loss first. If this fails, which is common if the
@@ -152,7 +152,7 @@ def compute_activation_changes(pytorchFile, samples_file, activations_changes_fi
     # The samples are appended below
     open(activations_changes_file, "w").close()
 
-    if model_task in ["heart_attack"]:
+    if model_task in ["adult", "heart_attack"]:
         binary_classifier = True
     else:
         binary_classifier = False
@@ -320,7 +320,7 @@ if __name__ == "__main__":
                     "<task>_s100_scaled.csv, and s100_scaled_<name>/<model>.txt for those in "
                     "<task>_s100_scaled_<name>.csv. "
                     "Run it from the root of the repository, with PYTHONPATH=.")
-    parser.add_argument("task", choices=["cifar", "gtsrb", "heart_attack", "mnist", "obesity"])
+    parser.add_argument("task", choices=["adult", "cifar", "gtsrb", "heart_attack", "mnist", "obesity"])
     parser.add_argument("models", nargs="*", help="e.g. mnist_50x2; default: all .pth models of the task")
     args = parser.parse_args()
 
