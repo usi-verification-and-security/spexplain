@@ -11,8 +11,7 @@ All maps from the sample indices of the mode datasets to the original indices (b
 are written to data/datasets/mode_sample_maps.csv: benchmark,mode,index,original_index
 
 The neuron activations of the samples (used by the hybrid variant) are indexed by the samples
-of the dataset, so those of the original dataset, data/neuron_activations/<name>/s100_scaled/
-(or directly data/neuron_activations/<name>/ for the benchmarks not moved yet, loan; to be removed then),
+of the dataset, so those of the original dataset, data/neuron_activations/<name>/s100_scaled/,
 and those of the CNN models in data/neuron_activations/<name>/cnn/s100_scaled/, are renumbered for every mode
 dataset as well:
 data/neuron_activations/<name>/s100_scaled_<mode>/<name>_<width>x<depth>.txt
@@ -110,11 +109,8 @@ def read_activation_paragraphs(path):
 
 
 def original_activations(activations_dir, pattern):
-    """The activation files of the original dataset matching the pattern: in <activations_dir>/s100_scaled/,
-    or else directly in <activations_dir>, for the benchmarks not moved yet (to be removed then)."""
-    paths = {path.name: path for path in activations_dir.glob(pattern)}
-    paths.update({path.name: path for path in (activations_dir / 's100_scaled').glob(pattern)})
-    return [paths[file] for file in sorted(paths)]
+    """The activation files of the original dataset matching the pattern, in <activations_dir>/s100_scaled/."""
+    return sorted((activations_dir / 's100_scaled').glob(pattern))
 
 
 def write_renumbered_activations(out_path, blocks, selection):

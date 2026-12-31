@@ -603,12 +603,9 @@ function print_estimate {
 }
 
 ## <activations dir> <file> -> the neuron activations of the original dataset (<name>_s100_scaled.csv) of a model,
-## in <activations dir>/s100_scaled/ (as those of the smaller datasets in s100_scaled_<mode>/), or else directly
-## in <activations dir>, for the benchmarks not moved yet (loan; to be removed then), as run1.sh
+## in <activations dir>/s100_scaled/ (as those of the smaller datasets in s100_scaled_<mode>/)
 function original_activations {
-    local file="$1/s100_scaled/$2"
-    [[ -r $file ]] || file="$1/$2"
-    printf "%s" "$file"
+    printf "%s" "$1/s100_scaled/$2"
 }
 
 ## The neuron activations are indexed by the samples of the dataset, so the smaller datasets

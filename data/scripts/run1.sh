@@ -46,12 +46,10 @@ set_timeout
 activations="${MODEL/models\//neuron_activations\/}"
 activations="${activations%.*}.txt"
 ## The activations are indexed by the samples of the dataset, so each dataset has its own in <dataset>/,
-## named as the results directory, e.g. s100_scaled or s100_scaled_short; or else those directly next to <dataset>/,
-## for the benchmarks not moved yet (loan; to be removed then)
+## named as the results directory, e.g. s100_scaled or s100_scaled_short
 ## OUTPUT_DIR is <...>/<dataset>/<variant>
 dataset_dir=$(basename "$(dirname "$OUTPUT_DIR")")
-dataset_activations="$(dirname "$activations")/$dataset_dir/$(basename "$activations")"
-[[ -r $dataset_activations ]] && activations="$dataset_activations"
+activations="$(dirname "$activations")/$dataset_dir/$(basename "$activations")"
 for options_var in VAR_OPTIONS OPTIONS; do
     declare -n lOPTIONS=$options_var
     for opt in --input-{fix,guide}-sample-neuron-activations; do
