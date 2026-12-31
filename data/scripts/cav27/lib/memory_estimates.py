@@ -162,7 +162,8 @@ def jump_scale(variant, experiment, layers):
 # 200x8 1.2 GB, mnist 50x1 0.35 GB, mnist and gtsrb 200x30 13.1 GB, within 7%). Of the CNNs, first the bounds of the
 # traversal order, by alpha-CROWN on a batch of the sample with each pixel perturbed, a scale of the estimate of
 # fix-all: at most 5.5 times it with one convolution (2 layers of ReLUs; up to 13.1 GB, gtsrb AB1); the deeper ones
-# exceed 40 GB within a minute or reach 15-32 GB at the timeout of 10 min, without the order (VERIX_DEEP_CNN_ESTIMATE).
+# exceed 40 GB within a minute or reach 15-32 GB at the timeout of 10 min, without the order (VERIX_DEEP_CNN_ESTIMATE,
+# more than the memory limit).
 VERIX_FC_BASE = 0.35
 # GB per (thousand ReLUs) squared
 VERIX_FC_PER_RELU2 = 0.33
@@ -185,18 +186,35 @@ CORA_ESTIMATE = 2.0
 
 
 # The other tools (the variant of their jobs, see SOTA_TOOLS of runme.sh): the peak memory of a job, from the
-# architecture of its network and the timeout per sample; the jobs of a tool without an estimate get none (they
-# count as 0 in a batch, and a batch of only such jobs is packed by time only)
+# architecture of its network and the timeout per sample, at most their memory limit (MEMOUT_PER, see
+# lib/memout.sh) with MEMOUT_MARGIN for the second in which the limit is checked; the jobs of a tool without an
+# estimate get none (they count as 0 in a batch, and a batch of only such jobs is packed by time only)
 TOOL_ESTIMATES = {
     'verix': verix_estimate,
     'cora': lambda arch, timeout: CORA_ESTIMATE,
 }
 TOOLS = ('verix', 'cora')
+MEMOUT_MARGIN = 1.1
+
+
+def memout_gb():
+    """MEMOUT_PER (e.g. 40G or 512M, see lib/modes.sh) in GB, or None if empty."""
+    limit = os.environ.get('MEMOUT_PER', '')
+    if not limit:
+        return None
+    units = {'G': 1, 'M': 1/1024, 'K': 1/1024**2}
+    if limit[-1] in units:
+        return float(limit[:-1]) * units[limit[-1]]
+    return float(limit) / 1024**2
 
 
 def estimate(arch, variant, experiment, timeout):
     if variant in TOOLS:
-        return TOOL_ESTIMATES[variant](arch, timeout) if variant in TOOL_ESTIMATES else None
+        if variant not in TOOL_ESTIMATES:
+            return None
+        gb = TOOL_ESTIMATES[variant](arch, timeout)
+        limit = memout_gb()
+        return gb if limit is None else min(gb, MEMOUT_MARGIN * limit)
     coefficients = arch.coefficients / 1e6
     return (BASE + LOAD_PER_COEFFICIENT * coefficients + GROWTH_PER_COEFFICIENT * coefficients * timeout
             + jump_scale(variant, experiment, arch.layers) * JUMP_PER_RELU_CLASS * arch.relus * arch.classes)

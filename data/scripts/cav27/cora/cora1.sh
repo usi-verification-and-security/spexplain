@@ -15,10 +15,13 @@
 ## made by cora_explain_dataset.m (here), all samples in one process: either the application compiled by build.sh
 ## on the MATLAB Runtime (CORA_BIN, as in the image docker/cav27/cora, no license needed), or MATLAB itself
 ## (its run time per sample is measured inside, without the startup).
-## Returns 0 even if some explanations timed out (they are '<null>'), 1 if some failed.
+## The job is killed above the memory limit MEMOUT_PER (see lib/memout.sh), with its peak in <experiment>.memout.txt
+## next to the directory; its unfinished samples then count as memouts.
+## Returns 0 even if some explanations timed out or ran out of memory (they are '<null>'), 1 if some failed.
 ##
 ## Env. variables:
 ##   TIMEOUT_PER   the timeout per explanation (as of the command timeout)
+##   MEMOUT_PER    the memory limit of the job (all its samples, in one process), e.g. 40G (default: none)
 ##   CORA_BIN, MCR_ROOT, CORA_DIR, MATLAB   how CORA runs (the compiled application or MATLAB), see backend
 ##   CORA_RESUME   if 1, keep the results of the samples that already finished
 ##   CORA_PIN      if not 0 (default: 1), run on one CPU of those allowed, by the job slot of GNU parallel
@@ -29,6 +32,7 @@ CORA_SCRIPTS_DIR=$(dirname "$(realpath "$0")")
 SCRIPTS_DIR=$(dirname "$(dirname "$CORA_SCRIPTS_DIR")")
 
 source "$SCRIPTS_DIR/lib/run"
+source "$SCRIPTS_DIR/cav27/lib/memout.sh"
 
 function usage {
     awk 'NR > 1 && !/^##/ { exit } /^##/ { sub(/^## ?/, ""); print }' "$0"
@@ -74,7 +78,7 @@ RESULTS_DIR="$OUTPUT_DIR/$EXPERIMENT"
 ## rewritten in place (on NFS, e.g. on CSCS, that may leave the tail of an older, longer version); the explanations
 ## are made anew from the results also with CORA_RESUME
 [[ $CORA_RESUME == 1 ]] || rm -rf -- "$RESULTS_DIR" "$RESULTS_DIR.log" || exit $?
-rm -f -- "$OUTPUT_DIR/$EXPERIMENT.phi.txt" || exit $?
+rm -f -- "$OUTPUT_DIR/$EXPERIMENT.phi.txt" "$RESULTS_DIR.memout.txt" || exit $?
 mkdir -p "$RESULTS_DIR" || exit $?
 
 ## The first line is the header
@@ -165,14 +169,15 @@ fi
 if [[ -n $CORA_BIN ]]; then
     ## The extracted application, per job, so that the parallel jobs do not extract it into the same place
     export MCR_CACHE_ROOT=$(mktemp -d)
-    $TIMEOUT_ALL_CMD $PIN_CMD "$CORA_BIN" "$MCR_ROOT" "${ARGS[@]}" >>"$RESULTS_DIR.log" 2>&1
+    memout "$MEMOUT_PER" "$RESULTS_DIR.memout.txt" $TIMEOUT_ALL_CMD $PIN_CMD "$CORA_BIN" "$MCR_ROOT" "${ARGS[@]}" \
+        >>"$RESULTS_DIR.log" 2>&1
     status=$?
     rm -rf "$MCR_CACHE_ROOT"
 else
     ## The arguments as MATLAB char literals
     MATLAB_ARGS=$(printf ",'%s'" "${ARGS[@]}")
     ## -batch would start a virtual display (Xvfb)
-    $TIMEOUT_ALL_CMD $PIN_CMD "$MATLAB" -nosplash -nodesktop -nojvm -singleCompThread \
+    memout "$MEMOUT_PER" "$RESULTS_DIR.memout.txt" $TIMEOUT_ALL_CMD $PIN_CMD "$MATLAB" -nosplash -nodesktop -nojvm -singleCompThread \
         -r "addpath(genpath('$CORA_DIR')); addpath('$CORA_SCRIPTS_DIR'); try, cora_explain_dataset(${MATLAB_ARGS#,}); catch e, disp(getReport(e)); exit(1); end; exit" </dev/null >>"$RESULTS_DIR.log" 2>&1
     status=$?
 fi
@@ -182,6 +187,7 @@ fi
 python3 "$SCRIPTS_DIR/cav27/verix/to_phi.py" "$DATASET" $EPSILON "$RESULTS_DIR" $CHANNELS >"$OUTPUT_DIR/$EXPERIMENT.phi.txt" || exit $?
 
 n_timeouts=0
+n_memouts=0
 n_failed=0
 for (( idx=0; idx < $n_samples; ++idx )); do
     if [[ -r $RESULTS_DIR/$idx/error.txt ]]; then
@@ -189,6 +195,9 @@ for (( idx=0; idx < $n_samples; ++idx )); do
         (( ++n_failed ))
     elif [[ -r $RESULTS_DIR/$idx/time.txt ]]; then
         :
+    elif [[ -r $RESULTS_DIR.memout.txt ]]; then
+        ## Not finished before the kill above the memory limit
+        (( ++n_memouts ))
     elif [[ -r $RESULTS_DIR/$idx/timeout.txt ]] || (( $status == 137 )); then
         ## Stopped by itself, or the sample was not reached before the kill (TIMEOUT_ALL_CMD)
         (( ++n_timeouts ))
@@ -198,7 +207,8 @@ for (( idx=0; idx < $n_samples; ++idx )); do
     fi
 done
 
-printf "%s: %d explanations, %d timeouts, %d failed\n" "$OUTPUT_DIR/$EXPERIMENT.phi.txt" $n_samples $n_timeouts $n_failed
+printf "%s: %d explanations, %d timeouts, %d memouts, %d failed\n" "$OUTPUT_DIR/$EXPERIMENT.phi.txt" $n_samples \
+    $n_timeouts $n_memouts $n_failed
 
 (( $n_failed || ($status && $status != 137) )) && exit 1
 exit 0

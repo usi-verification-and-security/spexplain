@@ -331,6 +331,9 @@ function mode_ucore_timeout_per {
 SOTA_NAMES=("${NAMES[@]}")
 ## The tools that also run on the CNN models (CNN_* above, is_cnn_excluded with the tool as the variant): all
 SOTA_CNN_TOOLS=(verix cora)
+## The memory limit of each explanation of the tools (see lib/memout.sh; of a job of CORA, which explains all its
+## samples in one process), above the peak of any job of ours (31 GB, hybrid on gtsrb 200x30); empty: none
+export MEMOUT_PER=${MEMOUT_PER-40G}
 ## The experiments, i.e. data/explanations/<name>/<model>/<dataset>/<tool>/<experiment>.phi.txt,
 ## and their perturbations epsilon: EPSILON_PERCENTS
 SOTA_EXPERIMENTS=()

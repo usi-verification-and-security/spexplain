@@ -6,10 +6,13 @@
 ## The networks for VeriX-plus are made from the .nnet or the .onnx (the CNNs), into the directory <experiment>/models/.
 ## The explanations go to data/explanations/<name>/<model>/<dataset>/verix/<experiment>.phi.txt,
 ## and the results of VeriX-plus of each sample to the directory <experiment>/ next to it.
-## Returns 0 even if some explanations timed out (they are '<null>'), 1 if some failed.
+## An explanation above the memory limit MEMOUT_PER is killed (see lib/memout.sh), with its peak in
+## <experiment>/<sample>/memout.txt.
+## Returns 0 even if some explanations timed out or ran out of memory (they are '<null>'), 1 if some failed.
 ##
 ## Env. variables:
 ##   TIMEOUT_PER   the timeout per explanation (as of the command timeout)
+##   MEMOUT_PER    the memory limit per explanation, e.g. 40G (default: none)
 ##   VERIX_DIR     VeriX-plus (default: ~/VeriX-plus)
 ##   VERIX_ORDER   the traversal order (default: bounds, see verix1.py)
 ##   VERIX_PYTHON  the Python of VeriX-plus (default: $VERIX_DIR/venv/bin/python)
@@ -18,6 +21,7 @@ VERIX_SCRIPTS_DIR=$(dirname "$(realpath "$0")")
 SCRIPTS_DIR=$(dirname "$(dirname "$VERIX_SCRIPTS_DIR")")
 
 source "$SCRIPTS_DIR/lib/run"
+source "$SCRIPTS_DIR/cav27/lib/memout.sh"
 
 function usage {
     awk 'NR > 1 && !/^##/ { exit } /^##/ { sub(/^## ?/, ""); print }' "$0"
@@ -68,11 +72,17 @@ mkdir -p "$RESULTS_DIR" || exit $?
 n_samples=$(( $(awk 'END { print NR }' "$DATASET") - 1 ))
 
 n_timeouts=0
+n_memouts=0
 n_failed=0
 for (( idx=0; idx < $n_samples; ++idx )); do
-    $TIMEOUT_PER_CMD "$VERIX_PYTHON" "$VERIX_SCRIPTS_DIR/verix1.py" \
+    memout "$MEMOUT_PER" "$RESULTS_DIR/$idx/memout.txt" $TIMEOUT_PER_CMD "$VERIX_PYTHON" "$VERIX_SCRIPTS_DIR/verix1.py" \
         $NAME "$MODEL" "$DATASET" $idx $EPSILON "$RESULTS_DIR" >"$RESULTS_DIR/$idx.log" 2>&1
-    case $? in
+    status=$?
+    [[ -r $RESULTS_DIR/$idx/memout.txt ]] && {
+        (( ++n_memouts ))
+        continue
+    }
+    case $status in
     0) ;;
     $TIMEOUT_STATUS|$TIMEOUT_KILL_STATUS)
         (( ++n_timeouts ))
@@ -87,7 +97,8 @@ done
 ## The Python of VeriX-plus also for to_phi.py (only the standard library), the only Python e.g. in its image
 "$VERIX_PYTHON" "$VERIX_SCRIPTS_DIR/to_phi.py" "$DATASET" $EPSILON "$RESULTS_DIR" $CHANNELS >"$OUTPUT_DIR/$EXPERIMENT.phi.txt" || exit $?
 
-printf "%s: %d explanations, %d timeouts, %d failed\n" "$OUTPUT_DIR/$EXPERIMENT.phi.txt" $n_samples $n_timeouts $n_failed
+printf "%s: %d explanations, %d timeouts, %d memouts, %d failed\n" "$OUTPUT_DIR/$EXPERIMENT.phi.txt" $n_samples \
+    $n_timeouts $n_memouts $n_failed
 
 (( $n_failed )) && exit 1
 exit 0

@@ -131,6 +131,8 @@
 ##   PYTHON            plot-performance: Python with matplotlib and pandas
 ##                     (default: venv/bin/python of the repository, see requirements.txt)
 ##   DRY_RUN=1         same as -n
+##   MEMOUT_PER        run-verix-plus, run-cora: the memory limit per explanation (default: 40G, see lib/modes.sh;
+##                     empty: none); an explanation above it is killed, as at its timeout (see lib/memout.sh)
 ##   VERIX_DIR         run-verix-plus: VeriX-plus (default: ~/VeriX-plus)
 ##   VERIX_ORDER       run-verix-plus: the traversal order of VeriX-plus (default: bounds, as the fastest
 ##                     configuration of its paper; e.g. random, with the seed 0 of VeriX)
@@ -556,6 +558,7 @@ if (( ${#ACTION_TOOLS[@]} )); then
     printf "Tools:       %s\n" "$(for tool in ${ACTION_TOOLS[@]}; do printf "%s\n" ${SOTA_TOOL_LABELS[$tool]}; done | paste -sd" ")"
     printf "Benchmarks:  %s\n" "${SOTA_NAMES[*]}"
     printf "Epsilons:    %s\n" "${SOTA_EPSILONS[*]}"
+    printf "Memout per:  %s\n" "${MEMOUT_PER:-none}"
     ## The default as in verix/verix1.py
     [[ " ${ACTION_TOOLS[*]} " == *" verix "* ]] && printf "Order:       %s\n" "${VERIX_ORDER:-bounds}"
 else

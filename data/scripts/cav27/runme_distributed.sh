@@ -63,6 +63,8 @@ DATA_DIR=$(dirname "$(dirname "$CAV_DIR")")
 RUNME="$CAV_DIR/runme.sh"
 
 source "$CAV_DIR/lib/commit.sh"
+## MEMOUT_PER of the tools, for the memory estimates
+source "$CAV_DIR/lib/modes.sh"
 
 function usage {
     ## The header comment, up to the first line that is not a '##' comment
