@@ -129,27 +129,41 @@ function is_excluded {
     ## In smoke: only the models up to 50x4
     is_smoke_mode && (( $depth > 4 )) && return 0
 
-    ## In smoke, short and long: the deep models where the variant mostly times out
+    ## In smoke, short and long: the models deeper than the first one where the variant completes no sample
+    ## (in long, 2026-12-31), or the next depth if it still completes some
     [[ $MODE == full ]] && return 1
 
     case $variant in
     naive)
         case $name in
-        heart_attack|obesity|loan)
-            (( $width == 50 && $depth >= 8 )) && return 0
+        heart_attack|loan)
+            (( $width == 50 && $depth >= 8 || $width == 200 && $depth >= 3 )) && return 0
             ;;
-        mnist)
+        obesity)
             (( $width == 50 && $depth >= 6 || $width == 200 && $depth >= 3 )) && return 0
             ;;
+        mnist)
+            (( $width == 50 && $depth >= 12 || $width == 200 && $depth >= 3 )) && return 0
+            ;;
         cifar|gtsrb)
-            (( $width == 50 && $depth >= 4 || $width == 200 && $depth >= 3 )) && return 0
+            (( $width == 50 && $depth >= 8 || $width == 200 && $depth >= 3 )) && return 0
             ;;
         esac
         ;;
     guide-all)
         case $name in
+        mnist)
+            (( $width == 200 && $depth >= 18 )) && return 0
+            ;;
         cifar|gtsrb)
-            (( $width == 200 && $depth >= 4 )) && return 0
+            (( $width == 50 && $depth >= 30 || $width == 200 && $depth >= 8 )) && return 0
+            ;;
+        esac
+        ;;
+    hybrid)
+        case $name in
+        cifar|gtsrb)
+            (( $width == 200 && $depth >= 24 )) && return 0
             ;;
         esac
         ;;
@@ -199,6 +213,46 @@ function is_cnn_excluded {
 
     ## S and AB only in long and full
     [[ $family == S || $family == AB ]] && [[ $MODE != long && $MODE != full ]] && return 0
+
+    ## In smoke, short and long: the models deeper than the first one of the family where the variant completes no
+    ## sample (in long, 2026-12-31), as in is_excluded
+    [[ $MODE == full ]] && return 1
+
+    case $variant in
+    naive)
+        case $name/$family in
+        mnist/AB|cifar/AB)
+            (( $depth > 1 )) && return 0
+            ;;
+        *)
+            (( $depth > 2 )) && return 0
+            ;;
+        esac
+        ;;
+    guide-all)
+        case $name/$family in
+        mnist/NAB)
+            (( $depth > 4 )) && return 0
+            ;;
+        mnist/NS)
+            (( $depth > 5 )) && return 0
+            ;;
+        *)
+            (( $depth > 1 )) && return 0
+            ;;
+        esac
+        ;;
+    hybrid)
+        case $name/$family in
+        cifar/AB)
+            (( $depth > 4 )) && return 0
+            ;;
+        cifar/NAB|cifar/S|gtsrb/AB)
+            (( $depth > 5 )) && return 0
+            ;;
+        esac
+        ;;
+    esac
 
     return 1
 }
