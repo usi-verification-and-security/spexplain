@@ -8,7 +8,7 @@ You type every command yourself, look at the results, and then try the same with
   a network that predicts the risk of a heart attack from the measurements of a patient,
   a handful of patients, and default settings everywhere.
 * **Part 2, an experimental playground for domain and verification experts,** explores further:
-  other ways of computing explanations, other networks, and other data (loans, handwritten digits).
+  other ways of computing explanations, other networks, and other data (incomes, handwritten digits).
 
 All commands run in seconds unless stated otherwise.
 
@@ -282,23 +282,27 @@ The explanation of the second network is smaller.
 Other networks for this data are in `data/models/heart_attack`, named by the number of the neurons per layer
 and the number of the layers (e.g., `heart_attack_50x4.nnet`).
 
-### Loans
+### Incomes
 
-The same steps work for other data, e.g., the approval of loans:
+The same steps work for other data, e.g., whether a person earns more than 50K a year, from census records:
 ```
-MODEL=data/models/loan/loan_50x1.nnet
-DATASET=data/datasets/loan/loan_s100_scaled_short.csv
-DOMAINS=data/domains/loan/loan.csv
+MODEL=data/models/adult/adult_50x1.nnet
+DATASET=data/datasets/adult/adult_s100_scaled_short.csv
+DOMAINS=data/domains/adult/adult.csv
 ./spexplain list vars $DATASET --domains $DOMAINS
 ./spexplain list classes $DATASET --model $MODEL
-./spexplain list samples $DATASET --model $MODEL --domains $DOMAINS --vars x1-x8
-./spexplain $MODEL $DATASET -e $OUT/loan_phi.txt
-./spexplain interpret $OUT/loan_phi.txt 'slice vars x5 x8' --visualize $DATASET -i 1 --model $MODEL --visualization-domains $DOMAINS --output-visualization $OUT/loan_slice.png --show
+./spexplain list samples $DATASET --model $MODEL --domains $DOMAINS
+./spexplain $MODEL $DATASET -e $OUT/adult_phi.txt
+./spexplain interpret $OUT/adult_phi.txt 'slice vars x1 x3' --visualize $DATASET -i 4 --model $MODEL --visualization-domains $DOMAINS --output-visualization $OUT/adult_slice.png --show
 ```
-Patient 1 is now an applicant whose loan the network approves, although it was rejected.
-In the picture of the interest rate (`x5`) and the credit score (`x8`),
-the background shows where the network would reject the loan,
-and the explanation stays on the side of the approval.
+Patient 4 is now a person who earns more than 50K a year, as the network predicts.
+In the picture of the age (`x1`) and the education level (`x3`),
+the background shows where the network would predict at most 50K:
+up to the age of about 55, the younger the person, the more education it takes to be predicted above 50K,
+and the explanation stays on the side of the higher income.
+Most of the other features are categories coded as numbers (e.g., the occupation, `x5`),
+and the capital gain and loss (`x9`, `x10`) are on a logarithmic scale, normalized to [0, 1],
+so their pictures are harder to read.
 All the settings of this part, including `--fix-default-sample-neuron-activations adversarial`,
 work for this network as well.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-## Fig. 11: the diameter of the heart_attack and loan explanations, from the results of the mode
+## Fig. 11: the diameter of the heart_attack and adult explanations, from the results of the mode
 ## USAGE: bash lib/interpret_diam.sh [<mode>]   (default: smoke)
 ## The figures go to data/output/cav27/<mode>/
 
@@ -29,14 +29,14 @@ HA_VARS=(
     'x1 x8'
     'x10 x11'
 )
-LOAN_VARS=(
-    'x4 x7'
-    'x7 x8'
-    'x1 x8'
-    'x1 x5'
+## The continuous features (age, education, hours per week); the others are categorical, or log-scaled
+ADULT_VARS=(
+    'x1 x3'
+    'x1 x11'
+    'x3 x11'
 )
 
-for model_base in heart_attack loan; do
+for model_base in heart_attack adult; do
     l=1
     dataset=$(mode_dataset $model_base)
     dataset_base=$(basename "$dataset" .csv)
@@ -59,9 +59,8 @@ for model_base in heart_attack loan; do
         orig_s=21
         VARS=("${HA_VARS[@]}")
     else
-        ## s89 in the paper; not in the smoke dataset
-        orig_s=90
-        VARS=("${LOAN_VARS[@]}")
+        orig_s=67
+        VARS=("${ADULT_VARS[@]}")
     fi
     s=$(mode_sample $model_base $orig_s) || {
         printf 'Skipping %s sample %s: not in %s\n' $model_base $orig_s "$dataset"

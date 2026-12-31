@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-## Fig. 6: slices of the explanations of heart_attack and loan with one hidden layer, from the results of the mode,
+## Fig. 6: slices of the explanations of heart_attack and adult with one hidden layer, from the results of the mode,
 ## of three kinds per sample: fig-6_ours_*: ours only, all the variants (fix-all, hybrid, guide-all, naive);
 ## fig-6_itp_*: fix-all with the interpolation algorithms (of EXPERIMENTS_SPEC, see runme.sh, but
 ## FIG6_EXCLUDED_EXPERIMENTS in modes.sh);
@@ -117,10 +117,11 @@ PICKS=(
     'heart_attack 98 x3 x4'
     ## s62 in the paper
     'heart_attack 63 x4 x13'
-    ## s7 in the paper
-    'loan 8 x5 x7'
-    ## s69 in the paper
-    'loan 70 x1 x5'
+    ## education and capital gain, class 0 (at most 50K yearly); the variants differ in other features than
+    ## the continuous ones (age, education, hours per week)
+    'adult 98 x3 x9'
+    ## occupation and hours per week, class 1 (more than 50K yearly)
+    'adult 88 x5 x11'
 )
 
 failed=0

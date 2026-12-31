@@ -21,7 +21,7 @@ through the sample; of the projections), n/a if not computed; all as \% of $[0,1
 the bound of its domain counts only one side, e.g.\ an $\varepsilon$-box of MNIST gives about $1.2\varepsilon$, not
 $2\varepsilon$); per feature, Diam.\ $\le$ Inner $\le$ Outer.
 
-\foreach \name in {heart_attack,obesity,loan,mnist,gtsrb,cifar}{%
+\foreach \name in {heart_attack,obesity,adult,mnist,gtsrb,cifar}{%
   \foreach \width in {,200,_cnn}{%
     \edef\file{\outdir/table-relaxed_\name\width.tex}%
     \edef\tabletitle{\name\width}%

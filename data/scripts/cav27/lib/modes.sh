@@ -9,7 +9,7 @@ function is_smoke_mode {
     [[ $MODE == smoke ]]
 }
 
-NAMES=(heart_attack obesity loan mnist cifar gtsrb)
+NAMES=(heart_attack obesity adult mnist cifar gtsrb)
 
 ## The models <name>_<width>x<depth>.nnet: the widths, i.e. the neurons per hidden layer,
 ## and the depths, i.e. the hidden layers, the same for both widths
@@ -22,7 +22,7 @@ function model_depths {
     local name=$1
 
     case $name in
-    heart_attack|obesity|loan) printf "%s" "${TABULAR_DEPTHS[*]}" ;;
+    heart_attack|obesity|adult) printf "%s" "${TABULAR_DEPTHS[*]}" ;;
     mnist|cifar|gtsrb)         printf "%s" "${IMAGE_DEPTHS[*]}" ;;
     esac
 }
@@ -136,7 +136,8 @@ function is_excluded {
     case $variant in
     naive)
         case $name in
-        heart_attack|loan)
+        ## adult: as loan, whose models it replaced (not measured yet)
+        heart_attack|adult)
             (( $width == 50 && $depth >= 8 || $width == 200 && $depth >= 3 )) && return 0
             ;;
         obesity)
@@ -296,7 +297,7 @@ function ucore_experiments {
 FIG6_EXCLUDED_EXPERIMENTS=(itp_aweaker_bstrong)
 
 ## In smoke, besides the experiments of the mode: the other interpolation algorithms (ALL_EXPERIMENTS) of fix-all
-## of heart_attack and loan 50x1, for Fig. 6, but FIG6_EXCLUDED_EXPERIMENTS
+## of heart_attack and adult 50x1, for Fig. 6, but FIG6_EXCLUDED_EXPERIMENTS
 ## <name> <width> <depth> <variant> -> the job's other experiments
 function smoke_itp_experiments {
     local name=$1
@@ -306,7 +307,7 @@ function smoke_itp_experiments {
 
     is_smoke_mode || return 0
 
-    [[ $name =~ ^(heart_attack|loan)$ && $variant == fix-all ]] && (( $width == 50 && $depth == 1 )) || return 0
+    [[ $name =~ ^(heart_attack|adult)$ && $variant == fix-all ]] && (( $width == 50 && $depth == 1 )) || return 0
     local experiment
     for experiment in ${ALL_EXPERIMENTS[@]}; do
         [[ " ${MODE_EXPERIMENTS[*]} ${FIG6_EXCLUDED_EXPERIMENTS[*]} " == *" $experiment "* ]] || printf "%s " $experiment

@@ -34,7 +34,7 @@ sys.path[:0] = [VERIX_DIR, os.path.join(VERIX_DIR, 'Marabou')]
 BENCHMARKS = {
     'heart_attack': ('tabular', 1),
     'obesity': ('tabular', 1),
-    'loan': ('tabular', 1),
+    'adult': ('tabular', 1),
     'mnist': ('mnist', 1),
     'cifar': ('cifar10', 3),
     'gtsrb': ('gtsrb', 3),

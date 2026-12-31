@@ -41,7 +41,7 @@ mpl.rcParams.update({
 })
 
 image_tasks = ['mnist', 'cifar', 'gtsrb']
-tabular_tasks = ['heart_attack', 'obesity', 'loan']
+tabular_tasks = ['heart_attack', 'obesity', 'adult']
 widths = ['50', '200']
 # Upper y-limit (PAR-2, s) of the tabular subplots per width: they are fast, so the plots zoom in
 tabular_ylims = {'50': 30, '200': 280}

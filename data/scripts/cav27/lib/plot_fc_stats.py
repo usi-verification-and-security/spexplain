@@ -36,7 +36,7 @@ mpl.rcParams.update({
 
 # Each dataset file contains the results for all model widths (e.g. 50xN and 200xN)
 image_tasks = ['mnist', 'cifar', 'gtsrb']
-tabular_tasks = ['heart_attack', 'obesity', 'loan']
+tabular_tasks = ['heart_attack', 'obesity', 'adult']
 tasks = image_tasks + tabular_tasks
 # Figure layouts to produce: name -> (tasks, grid shape, figure size); image tasks fill the top row
 layouts = {

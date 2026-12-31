@@ -142,8 +142,8 @@ def rename_task_name(task):
         'heart_attack': 'Heart attack risk',
         'obesity_200': 'Obesity',
         'obesity': 'Obesity',
-        'loan_200': 'Loan',
-        'loan': 'Loan',
+        'adult_200': 'Adult income',
+        'adult': 'Adult income',
     }
     return task_mapping.get(task, task)
 
@@ -164,7 +164,7 @@ def cnn_family_title(family):
 # Only these model depths (number of hidden layers) of the FC model families are plotted
 tabular_depths = [1, 2, 3, 4, 6, 8]
 image_depths = [1, 2, 4, 8, 12, 18, 24, 30]
-_depths_by_task = {'heart_attack': tabular_depths, 'obesity': tabular_depths, 'loan': tabular_depths,
+_depths_by_task = {'heart_attack': tabular_depths, 'obesity': tabular_depths, 'adult': tabular_depths,
                    'mnist': image_depths, 'cifar': image_depths, 'gtsrb': image_depths}
 
 
@@ -175,7 +175,7 @@ def shown_depths(task):
 
 
 # Timeout per sample [s] of each task (use_stats_timeouts replaces them with those of the stats)
-timeouts = {'heart_attack': 300, 'obesity': 300, 'loan': 300, 'mnist': 600, 'cifar': 600, 'gtsrb': 840}
+timeouts = {'heart_attack': 300, 'obesity': 300, 'adult': 300, 'mnist': 600, 'cifar': 600, 'gtsrb': 840}
 
 
 def draw_timeout_lines(ax, task):

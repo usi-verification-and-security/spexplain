@@ -37,8 +37,8 @@
 ##                  data/output/cav27/<mode>/fig-8_comparison-plots_<name>[200]_{verix,cora}.csv)
 ##   interpret      make the interpretation figures from the mode's explanations, ours next to VeriX-plus and CORA
 ##                  per epsilon in Figs. 6 and 7, with
-##                  lib/interpret_norm.sh (Fig. 7, mnist), lib/interpret_diam.sh (Fig. 11, heart_attack and loan),
-##                  lib/interpret_variants.sh (Fig. 6, heart_attack and loan)
+##                  lib/interpret_norm.sh (Fig. 7, mnist), lib/interpret_diam.sh (Fig. 11, heart_attack and adult),
+##                  lib/interpret_variants.sh (Fig. 6, heart_attack and adult)
 ##                  and lib/interpret_ucore.sh (Fig. 10, heart_attack):
 ##                  data/output/cav27/<mode>/* (after run, run-verix-plus and run-cora)
 ##   relaxed-features
@@ -73,7 +73,7 @@
 ##   with the timeout per explanation 20m
 ##   smoke     dataset <name>_s100_scaled_smoke.csv (the important samples);
 ##             50x1-50x4 only, without cifar and gtsrb, guide-all/fix-all/hybrid,
-##             itp_aweak_bstrong (the interpolation algorithms of Fig. 6 of fix-all of heart_attack and loan 50x1),
+##             itp_aweak_bstrong (the interpolation algorithms of Fig. 6 of fix-all of heart_attack and adult 50x1),
 ##             timeout per explanation 1m (tabular) or 5m (mnist)
 ##   short     as long, but dataset <name>_s100_scaled_short.csv (8 samples, the first 8 of long)
 ##             and timeouts per explanation 200s (tabular), 300s (mnist), 400s (cifar) and 600s (gtsrb)
@@ -143,7 +143,7 @@
 ##   (run-sota takes the variables of run-verix-plus and run-cora)
 ##   OUTER_FILTER      relaxed-features: regex over '<name>/<width>x<idx>/' (and '<name>/cnn/<id>/') of the models
 ##                     whose non-interval explanations (ours) get the outer widths, by two linear programs per
-##                     feature, e.g. '^(heart_attack|obesity|loan)/|^mnist/50x[14]/' (default: empty, none)
+##                     feature, e.g. '^(heart_attack|obesity|adult)/|^mnist/50x[14]/' (default: empty, none)
 ##   RELAXED_MAX_DEPTH relaxed-features: the largest depth of the models (default by the mode: full 8, long 6,
 ##                     short and smoke 4)
 ##   RELAXED_MAX_CNN_DEPTH
